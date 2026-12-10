@@ -198,6 +198,12 @@ test('Session list shows groups and a collapsed Archived section, and select mod
     window.openSession(content.querySelector('[data-id="a"]'));
     await waitFor(function () { return posts.at(-1).body.op === 'unarchive'; });
     assert.deepEqual(posts.at(-1).body.sessionIds, ['a']);
+
+    // Auto-archive off and nothing archived by hand: no empty Archived header.
+    org = { ...org, autoArchiveDays: 0, marks: { far: { g: 'g1' }, b: { g: 'g1' } } };
+    await window.loadSessions('D', 'P', 'Project');
+    await waitFor(function () { return content.querySelector('.org-head') && !content.querySelector('[data-section="archived"]'); });
+    assert.deepEqual(ids().slice(0, 4), ['#g:g1', 'b', 'far', '#ungrouped']);
   } finally {
     await vite.close();
     dom.window.close();

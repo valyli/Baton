@@ -1546,7 +1546,13 @@ function sessionsHtml(device, projectHash, data, sel) {
   }
   if (!sections.groups.length || open('ungrouped')) html += sections.ungrouped.map(item).join('');
   var entry = _listPages.peek('sessions:' + device + ':' + projectHash);
-  var more = entry && entry.hasMore && !open('archived') ? '+' : '';
+  // Later pages can only hold archived Sessions if something archives them.
+  var laterMayArchive = entry && entry.hasMore && (org.autoArchiveDays > 0
+    || Object.values(org.marks).some(function (m) { return m && m.a; }));
+  if (!sections.archived.length && !laterMayArchive) {
+    return '<div class="list sectioned' + (sel ? ' select-mode' : '') + '">' + html + '</div>';
+  }
+  var more = laterMayArchive && !open('archived') ? '+' : '';
   html += orgHeadHtml('archived', 'Archived', sections.archived.length + more, open('archived'), false);
   if (open('archived')) {
     html += sections.archived.map(function (s) {
