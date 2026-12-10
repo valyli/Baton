@@ -380,12 +380,17 @@ def test_active_sessions_projects_only_home_card_fields(monkeypatch):
             {**result["recentSessions"][0], "status": "completed"},
         ],
     }]
-    assert len(table.query_calls) == 2
+    home_calls = [call for call in table.query_calls if call.get("IndexName")]
+    org_calls = [call for call in table.query_calls if not call.get("IndexName")]
+    assert len(home_calls) == 2
     assert all(
         call["ProjectionExpression"] == bridge_read.ACTIVE_HOME_PROJECTION
         and call["ExpressionAttributeNames"] == bridge_read.ACTIVE_HOME_ATTRIBUTE_NAMES
-        for call in table.query_calls
+        for call in home_calls
     )
+    # One small key-range read of the archive marks, never the session rows.
+    assert len(org_calls) == 1
+    assert org_calls[0]["ProjectionExpression"] == "deviceName, projectHash, marks"
 
 
 def test_devices_projects_only_home_list_fields(monkeypatch):

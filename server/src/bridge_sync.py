@@ -22,6 +22,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from message_history import message_key, publish_history
 import api_key as deployment_key
+import session_org
 
 MESSAGE_TTL_DAYS = 90  # message rows are a rebuildable cache (jsonl is truth); expire after 90d
 
@@ -808,6 +809,13 @@ async def delete_sessions(req: DeleteRequest, raw: Request):
             batch.delete_item(Key={"accountId": key_hash, "sk": sk})
         for ph in req.projectHashes:
             batch.delete_item(Key={"accountId": key_hash, "sk": f"PROJ#{dev}#{ph}"})
+            batch.delete_item(Key={"accountId": key_hash, "sk": session_org.org_sk(dev, ph)})
+    deleted_by_project = {}
+    for sk in sess_sks:
+        ph, _, sid = sk[len(f"SESS#{dev}#"):].partition("#")
+        if ph not in req.projectHashes:
+            deleted_by_project.setdefault(ph, []).append(sid)
+    session_org.forget_sessions(sessions_table, key_hash, dev, deleted_by_project)
 
     # prune=False: keep a project that just lost its last session (user can still open it).
     counts = _reconcile_device(sessions_table, key_hash, dev, "", prune=False)
@@ -833,7 +841,7 @@ async def delete_device(req: DeleteDeviceRequest, raw: Request):
         except Exception as e:
             print(f"removed bridge disconnect failed: {e}")
     sks = [f"DEV#{dev}"]
-    for prefix in (f"SESS#{dev}#", f"PROJ#{dev}#"):
+    for prefix in (f"SESS#{dev}#", f"PROJ#{dev}#", f"ORG#{dev}#"):
         sks.extend(it["sk"] for it in _query_all(sessions_table, KeyConditionExpression=Key("accountId").eq(key_hash)
                                                  & Key("sk").begins_with(prefix), ProjectionExpression="sk"))
     with sessions_table.batch_writer() as batch:

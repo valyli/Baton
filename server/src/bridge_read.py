@@ -15,6 +15,7 @@ import os
 import re
 from message_history import history_partition
 import api_key as deployment_key
+import session_org
 
 read_router = APIRouter(prefix="/api/bridge")
 
@@ -336,6 +337,14 @@ def _recent_projects(active_sessions, completed_sessions):
     return list(projects.values())
 
 
+def _archive_marks(sessions_table, account_id):
+    try:
+        return session_org.archived_session_keys(sessions_table, account_id)
+    except Exception as error:
+        print(f"[active-sessions] archive marks unavailable: {error}")
+        return {}
+
+
 @read_router.get("/active-sessions")
 async def get_active_sessions(request: Request, allProjects: bool = False):
     """Return active sessions, 20 completed sessions, and recent project groups.
@@ -346,7 +355,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
     import asyncio
 
     loop = asyncio.get_running_loop()
-    active_items, done_items, online_devices = await asyncio.gather(
+    active_items, done_items, online_devices, archive_marks = await asyncio.gather(
         loop.run_in_executor(None, lambda: _query_all(sessions_table, IndexName="accountId-activeStatus-index",
             KeyConditionExpression=Key("accountId").eq(account_id) & Key("activeStatus").between("needs_input", "running"),
             ProjectionExpression=ACTIVE_HOME_PROJECTION,
@@ -357,6 +366,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
             ProjectionExpression=ACTIVE_HOME_PROJECTION,
             ExpressionAttributeNames=ACTIVE_HOME_ATTRIBUTE_NAMES).get("Items", [])),
         loop.run_in_executor(None, lambda: _online_bridge_devices(account_id)),
+        loop.run_in_executor(None, lambda: _archive_marks(sessions_table, account_id)),
     )
 
     def _to_session(item, include_status):
@@ -398,6 +408,9 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
         for item in done_items
         if not item.get("parentSessionId")
     ]
+    sessions = session_org.hide_archived(sessions, archive_marks)
+    recent_sessions = session_org.hide_archived(recent_sessions, archive_marks)
+    completed_sessions = session_org.hide_archived(completed_sessions, archive_marks)
     projects = _recent_projects(sessions, completed_sessions)
     return {
         "sessions": sessions,
@@ -516,6 +529,24 @@ async def get_projects(
     return result
 
 
+def session_list_entry(item):
+    s = {
+        "sessionId": item.get("sessionId", ""),
+        "preview": item.get("preview", ""),
+        "lastActive": item.get("lastActive", ""),
+        "size": item.get("size", 0),
+        "model": item.get("model", ""),
+        "status": _public_active_status(item),
+        "agentCount": item.get("agentCount", 0),
+    }
+    if item.get("isAgent"):
+        s["isAgent"] = True
+        s["agentName"] = item.get("agentName", "")
+    if item.get("status") == "needs_input" and item.get("agentDetail"):
+        s["agentDetail"] = item.get("agentDetail", "")
+    return s
+
+
 @read_router.get("/sessions")
 async def get_sessions(
     request: Request,
@@ -549,23 +580,7 @@ async def get_sessions(
         )
     items = [item for item in items if not item.get("parentSessionId")]
 
-    sessions = []
-    for item in items:
-        s = {
-            "sessionId": item.get("sessionId", ""),
-            "preview": item.get("preview", ""),
-            "lastActive": item.get("lastActive", ""),
-            "size": item.get("size", 0),
-            "model": item.get("model", ""),
-            "status": _public_active_status(item),
-            "agentCount": item.get("agentCount", 0),
-        }
-        if item.get("isAgent"):
-            s["isAgent"] = True
-            s["agentName"] = item.get("agentName", "")
-        if item.get("status") == "needs_input" and item.get("agentDetail"):
-            s["agentDetail"] = item.get("agentDetail", "")
-        sessions.append(s)
+    sessions = [session_list_entry(item) for item in items]
     sessions.sort(key=lambda x: (x["lastActive"], x["sessionId"]), reverse=True)
     result = {"sessions": sessions}
     if limit is not None:

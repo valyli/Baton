@@ -51,11 +51,12 @@ class HomeTable:
 
 @pytest.fixture
 def home(monkeypatch):
-    def load(active=(), done=(), online=None, all_projects=False):
+    def load(active=(), done=(), online=None, all_projects=False, archived=None):
         table = HomeTable(list(active), list(done))
         monkeypatch.setattr(bridge_read, "_tables", lambda: (table, None))
         monkeypatch.setattr(bridge_read, "_account_id", lambda request: "account")
         monkeypatch.setattr(bridge_read, "_online_bridge_devices", lambda account: online)
+        monkeypatch.setattr(bridge_read, "_archive_marks", lambda table, account: archived or {})
         response = asyncio.run(bridge_read.get_active_sessions(None, allProjects=all_projects))
         assert len(table.calls) == 2
         return response
@@ -228,3 +229,24 @@ def test_expanded_projects_keep_the_five_session_limit(home):
     assert len(result["recentProjects"]) == 15
     assert all(len(p["sessions"]) == 5 for p in result["recentProjects"])
     assert result["hasMoreProjects"] is False
+
+
+def test_archived_sessions_leave_home_until_active_again(home):
+    archived_at = int((NOW - timedelta(minutes=5)).timestamp() * 1000)
+    mark = {"a": archived_at}
+    active = [session("resumed", minutes=0, status="running")]
+    done = [
+        session("archived", minutes=10),
+        session("touched-after", minutes=1),
+        session("kept", minutes=20),
+    ]
+    archived = {
+        ("Mac", "project", "resumed"): mark,
+        ("Mac", "project", "archived"): mark,
+        ("Mac", "project", "touched-after"): mark,
+    }
+    result = home(active, done, archived=archived)
+    assert [s["sessionId"] for s in result["sessions"]] == ["resumed"]
+    assert [s["sessionId"] for s in result["recentSessions"]] == ["touched-after", "kept"]
+    rows = result["recentProjects"][0]["sessions"]
+    assert [s["sessionId"] for s in rows] == ["resumed", "touched-after", "kept"]

@@ -32,6 +32,20 @@ import { showCenteredModal, hideCenteredModal } from './components/modal-viewpor
 import { saveHomeTerminalView, savedHomeTerminal, saveTerminalView, shouldRestoreTerminal } from './terminal-view-state.js';
 import { homeProject } from './project/home.js';
 import { showToast } from './components/toast.js';
+import {
+  fetchSessionOrg,
+  forgetSessionOrgIds,
+  isSectionOpen,
+  mergedSessions,
+  orgNow,
+  peekSessionOrg,
+  sessionPlacement,
+  sessionSections,
+  setSectionOpen,
+  shouldPausePreload,
+  updateSessionOrg,
+} from './session-org.js';
+import { openGroupMenu, openGroupPicker } from './components/session-org-modal.js';
 import { parsePreviewTarget } from './preview-link.js';
 import { openExternalLink, previewNativeAvailable } from './native-shell.js';
 import { FOLDER_ICON_SVG, GIT_BRANCH_ICON_SVG, TERMINAL_ICON_SVG } from './components/icons.js';
@@ -265,6 +279,7 @@ function attachLongPress(container, type, onLongPress) {
       return;
     }
     if (!state.selectMode) return;
+    if (e.target.closest && e.target.closest('.org-head')) return; // section toggles stay usable
     e.preventDefault(); e.stopPropagation(); // beat the item's baked navigation onclick
     // The pointerup after a long-press fires a click; swallow it (selection already made).
     if (justLongPressed) { justLongPressed = false; return; }
@@ -475,7 +490,12 @@ function updateBreadcrumb() {
   topRight.classList.toggle('select-actions', state.selectMode);
   if (state.selectMode) {
     var n = state.selected.size;
-    topRight.innerHTML = '<button class="text-btn" onclick="exitSelectMode()">Cancel</button>'
+    var orgButtons = state.selectType === 'session'
+      ? '<button class="text-btn" ' + (n ? '' : 'disabled') + ' onclick="openSessionGroupPicker()">Group</button>'
+        + '<button class="text-btn" ' + (n ? '' : 'disabled') + ' onclick="archiveSelectedSessions(this)">'
+        + (n && selectedSessionsArchived() ? 'Unarchive' : 'Archive') + '</button>'
+      : '';
+    topRight.innerHTML = '<button class="text-btn" onclick="exitSelectMode()">Cancel</button>' + orgButtons
       + '<button class="text-btn danger" ' + (n ? '' : 'disabled') + ' onclick="openDeleteModal()">Delete' + (n ? '<span class="sel-count">' + n + '</span>' : '') + '</button>';
   } else if (state.appState.project) {
     var runtimeMark = state.appState.session === '__new__'
@@ -1014,6 +1034,13 @@ function sessionListOptions(device, projectHash) {
     skeleton: '<div class="list">' + skeletonItems(5, 'session') + '</div>',
     html: function (data) { return sessionsHtml(device, projectHash, data, false); },
     render: function (data) { renderSessions(device, projectHash, data); },
+    pausePreload: function () {
+      var org = peekSessionOrg(device, projectHash);
+      var entry = _listPages.peek('sessions:' + device + ':' + projectHash);
+      return !!entry && shouldPausePreload(
+        org, entry.items, isSectionOpen(device, projectHash, 'archived'), orgNow(org)
+      );
+    },
     fetchPage: function (cursor) {
       var params = { device: device, project: projectHash, limit: LIST_PAGE_SIZE };
       if (cursor) params.cursor = cursor;
@@ -1287,6 +1314,7 @@ async function loadNextListPage() {
 
 function maybeLoadNextListPage() {
   if (!_activeListOptions || state.appState.session) return;
+  if (_activeListOptions.pausePreload && _activeListOptions.pausePreload()) return;
   var content = document.getElementById('content');
   var distance = content.scrollHeight - content.scrollTop - content.clientHeight;
   if (distance < LIST_PRELOAD_PX) loadNextListPage();
@@ -1317,6 +1345,11 @@ function openActiveSession(el) {
 }
 
 function openSession(el) {
+  if (el.dataset.archived && state.appState.device && state.appState.project) {
+    updateSessionOrg(state.appState.device, state.appState.project.hash, 'unarchive', {
+      sessionIds: [el.dataset.sid],
+    }).catch(function () {});
+  }
   state.appState.isAgent = el.dataset.isagent === 'true';
   state.appState.runtime = sessionRuntime(el.dataset.sid, el.dataset.runtime);
   loadMessages(el.dataset.sid, el.dataset.preview);
@@ -1490,8 +1523,48 @@ function sessionsHtml(device, projectHash, data, sel) {
     return '<div class="empty">No sessions yet<br><br>'
       + '<button class="modal-btn cancel" onclick="startNewSession(\'' + esc(projectHash) + '\')">Start a session</button></div>';
   }
-  return '<div class="list' + (sel ? ' select-mode' : '') + '">'
-    + data.sessions.map(function (s) {
+  var org = peekSessionOrg(device, projectHash);
+  var sections = org ? sessionSections(org, data.sessions, orgNow(org)) : null;
+  var item = function (s) { return sessionItemHtml(device, projectHash, s, sel, ''); };
+  if (!sections || (!sections.groups.length && !sections.archived.length)) {
+    return '<div class="list' + (sel ? ' select-mode' : '') + '">'
+      + data.sessions.map(item).join('') + '</div>';
+  }
+  var open = function (key) { return isSectionOpen(device, projectHash, key); };
+  var html = sections.groups.map(function (g) {
+    var key = 'g:' + g.id;
+    return orgHeadHtml(key, g.name, String(g.sessions.length), open(key), true)
+      + (open(key) ? g.sessions.map(item).join('') : '');
+  }).join('');
+  if (sections.groups.length) {
+    html += orgHeadHtml('ungrouped', 'Sessions', String(sections.ungrouped.length), open('ungrouped'), false);
+  }
+  if (!sections.groups.length || open('ungrouped')) html += sections.ungrouped.map(item).join('');
+  var entry = _listPages.peek('sessions:' + device + ':' + projectHash);
+  var more = entry && entry.hasMore && !open('archived') ? '+' : '';
+  html += orgHeadHtml('archived', 'Archived', sections.archived.length + more, open('archived'), false);
+  if (open('archived')) {
+    html += sections.archived.map(function (s) {
+      return sessionItemHtml(device, projectHash, s, sel, 'archived');
+    }).join('');
+  }
+  return '<div class="list sectioned' + (sel ? ' select-mode' : '') + '">' + html + '</div>';
+}
+
+function orgHeadHtml(key, name, count, open, menu) {
+  return '<div class="org-head' + (open ? ' open' : '') + '" data-section="' + esc(key) + '" role="button" tabindex="0"'
+    + ' aria-expanded="' + open + '" onclick="toggleOrgSection(this)">'
+    + '<svg class="org-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+    + ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
+    + '<span class="org-name">' + esc(name) + '</span><span class="org-count">' + esc(count) + '</span>'
+    + (menu ? '<button class="org-menu" type="button" aria-label="Group options" title="Group options"'
+      + ' onclick="event.stopPropagation();openOrgGroupMenu(this)">'
+      + '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
+      + '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' : '')
+    + '</div>';
+}
+
+function sessionItemHtml(device, projectHash, s, sel, archived) {
     var sessionHref = '#/' + encodeURIComponent(device) + '/' + encodeURIComponent(projectHash) + '/' + s.sessionId;
     var agentCount = Math.max(0, Number(s.agentCount) || 0);
     var agentBadge = s.isAgent && !agentCount ? '<span class="badge agent">Agent</span>' : '';
@@ -1519,7 +1592,7 @@ function sessionsHtml(device, projectHash, data, sel) {
       : '<span class="session-secondary-static">' + metadata + '</span>';
     // Nav onclick always baked; in select mode the capture click handler intercepts + toggles.
     var onclick = 'if(window.getSelection().toString())return false;openSession(this);return false;';
-    return '<a class="item session-item" data-id="' + esc(s.sessionId) + '" href="' + sessionHref + '" data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-runtime="' + runtime + '" data-isagent="' + (s.isAgent ? 'true' : '') + '" onclick="' + onclick + '">'
+    return '<a class="item session-item" data-id="' + esc(s.sessionId) + '" href="' + sessionHref + '" data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-runtime="' + runtime + '" data-isagent="' + (s.isAgent ? 'true' : '') + '"' + (archived ? ' data-archived="1"' : '') + ' onclick="' + onclick + '">'
       + (sel ? selectBox(s.sessionId) : '')
       + '<div class="item-main"><div class="item-top"><span class="title">' + esc(title) + '</span>'
       + sessionRenameButton()
@@ -1527,7 +1600,115 @@ function sessionsHtml(device, projectHash, data, sel) {
       + '<div class="item-bottom session-item-bottom"><span class="session-secondary-slot">' + secondary + '</span>'
       + '<span class="item-time">' + timeAgo(s.lastActive) + '</span></div></div>'
       + '</a>';
-  }).join('') + '</div>';
+}
+
+function activeSessionList() {
+  var options = _activeListOptions;
+  if (!options || state.appState.session || !state.appState.project) return null;
+  if (options.key !== 'sessions:' + state.appState.device + ':' + state.appState.project.hash) return null;
+  var entry = _listPages.peek(options.key);
+  return entry && entry.loaded ? { options: options, entry: entry } : null;
+}
+
+// Re-render the open Session list in place after its org (groups / archive) changed.
+async function rerenderSessionList(keepHead) {
+  var list = activeSessionList();
+  if (!list) return;
+  await waitForListPointer();
+  if (activeSessionList()?.entry !== list.entry) return;
+  var content = document.getElementById('content');
+  var findHead = function () {
+    return Array.from(content.querySelectorAll('.org-head')).find(function (h) { return h.dataset.section === keepHead; });
+  };
+  var head = keepHead && findHead();
+  var headTop = head ? head.getBoundingClientRect().top : 0;
+  renderListEntry(list.options, list.entry, content.scrollTop, head ? null : captureListAnchor(content));
+  if (head) {
+    var next = findHead();
+    if (next) content.scrollTop += layoutPixels(next.getBoundingClientRect().top - headTop);
+    list.entry.scrollTop = content.scrollTop;
+  }
+  if (state.selectMode) updateBreadcrumb();
+  maybeLoadNextListPage();
+}
+
+function refreshSessionOrg(device, projectHash, navVersion) {
+  fetchSessionOrg(device, projectHash).then(function () {
+    if (navVersion === _navVersion) rerenderSessionList();
+  }, function () {});
+}
+
+function toggleOrgSection(head) {
+  var app = state.appState;
+  if (!app.project) return;
+  var key = head.dataset.section;
+  setSectionOpen(app.device, app.project.hash, key, !isSectionOpen(app.device, app.project.hash, key));
+  rerenderSessionList(key);
+}
+
+function selectedSessionRows() {
+  var list = activeSessionList();
+  var org = peekSessionOrg(state.appState.device, state.appState.project?.hash);
+  var rows = mergedSessions(org, list ? list.entry.items : []);
+  return { org: org, rows: rows.filter(function (s) { return state.selected.has(s.sessionId); }) };
+}
+
+function selectedSessionsArchived() {
+  var picked = selectedSessionRows();
+  var now = orgNow(picked.org);
+  return picked.rows.length > 0 && picked.rows.every(function (s) {
+    return sessionPlacement(picked.org, s, now).archived;
+  });
+}
+
+async function applySessionOrg(op, extra) {
+  var app = state.appState;
+  await updateSessionOrg(app.device, app.project.hash, op, extra);
+  if (state.selectMode) exitSelectMode();
+  await rerenderSessionList();
+}
+
+async function archiveSelectedSessions(button) {
+  if (!state.selected.size || !state.appState.project) return;
+  var unarchive = selectedSessionsArchived();
+  setButtonLoading(button, unarchive ? 'Unarchiving' : 'Archiving');
+  try {
+    await applySessionOrg(unarchive ? 'unarchive' : 'archive', { sessionIds: Array.from(state.selected) });
+  } catch (e) {
+    setButtonLoading(button);
+    showToast((unarchive ? 'Unarchive' : 'Archive') + ' failed: ' + e.message);
+  }
+}
+
+function openSessionGroupPicker() {
+  if (!state.selected.size || !state.appState.project) return;
+  var picked = selectedSessionRows();
+  var ids = Array.from(state.selected);
+  openGroupPicker({
+    count: ids.length,
+    groups: picked.org ? picked.org.groups : [],
+    anyGrouped: !!picked.org && ids.some(function (id) { return picked.org.marks[id]?.g; }),
+    onMove: function (groupId) { return applySessionOrg('move', { groupId: groupId, sessionIds: ids }); },
+    onCreate: function (name) { return applySessionOrg('create_group', { name: name, sessionIds: ids }); },
+    onUngroup: function () { return applySessionOrg('ungroup', { sessionIds: ids }); },
+  });
+}
+
+function openOrgGroupMenu(button) {
+  var app = state.appState;
+  var id = button.closest('.org-head')?.dataset.section.replace(/^g:/, '');
+  var org = app.project && peekSessionOrg(app.device, app.project.hash);
+  var group = org && org.groups.find(function (g) { return g.id === id; });
+  if (!group) return;
+  var list = activeSessionList();
+  var count = sessionSections(org, list ? list.entry.items : [], orgNow(org)).groups
+    .find(function (g) { return g.id === id; }).sessions.length;
+  openGroupMenu({
+    group: group,
+    count: count,
+    onRename: function (name) { return applySessionOrg('rename_group', { groupId: id, name: name }); },
+    onDelete: function () { return applySessionOrg('delete_group', { groupId: id }); },
+  });
 }
 
 function attachSessionIdCopy(container) {
@@ -1577,6 +1758,13 @@ function renderSessions(device, projectHash, data) {
   var list = content.querySelector('.list');
   attachSessionIdCopy(list);
   attachSessionSecondaryToggles(list);
+  list.querySelectorAll('.org-head').forEach(function (head) {
+    head.addEventListener('keydown', function (event) {
+      if (event.target !== head || (event.key !== 'Enter' && event.key !== ' ')) return;
+      event.preventDefault();
+      toggleOrgSection(head);
+    });
+  });
   attachLongPress(content, 'session');
   showStats(data.sessions.length + ' session(s)');
 }
@@ -1607,7 +1795,9 @@ async function loadSessions(device, projectHash, projectName) {
   showInputBar(false);
   updateBreadcrumb();
   saveNav();
-  return loadPagedList(options, myNav);
+  var loaded = loadPagedList(options, myNav);
+  refreshSessionOrg(device, projectHash, myNav);
+  return loaded;
 }
 
 function createNewProject() {
@@ -1834,6 +2024,7 @@ async function submitDelete() {
     loadProjects(device);
   } else {
     invalidatePagedList('sessions:' + state.appState.device + ':' + state.appState.project.hash);
+    forgetSessionOrgIds(state.appState.device, state.appState.project.hash, ids);
     loadSessions(state.appState.device, state.appState.project.hash, state.appState.project.name);
   }
 }
@@ -2372,6 +2563,7 @@ Object.assign(window, {
   createNewProject, closeNewProjectModal, submitNewProject,
   browseNewProjectPath, newProjectParentDirectory, onNewProjectPathInput,
   exitSelectMode, toggleSelected, openDeleteModal, closeDeleteModal, submitDelete, onDeleteFilesToggle,
+  toggleOrgSection, openOrgGroupMenu, openSessionGroupPicker, archiveSelectedSessions,
   startNewSession, onNewAsAgentToggle, toggleNewSessionRuntime, loadMessages, toggleActiveSessions,
   refreshSessionThreads, openAgentThreadsModal, closeAgentThreadsModal, switchAgentThread,
   openGitStatusPage,

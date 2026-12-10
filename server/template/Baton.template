@@ -89,7 +89,8 @@
                     "dynamodb:UpdateItem",
                     "dynamodb:Query",
                     "dynamodb:Scan",
-                    "dynamodb:BatchWriteItem"
+                    "dynamodb:BatchWriteItem",
+                    "dynamodb:BatchGetItem"
                   ],
                   "Resource": [
                     { "Fn::GetAtt": ["BridgeSessionsTable", "Arn"] },

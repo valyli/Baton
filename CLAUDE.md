@@ -156,6 +156,19 @@ Done:
   replies are read aloud via `/api/voice/speak` (optional Bedrock brief → Polly → S3 `voice/`,
   expired after a day). iOS keeps native dictation. Bridge unchanged. Details: `docs/voice.md`.
 
+### Session Groups + Archive: COMPLETE
+- Mirrors CC's VS Code plugin. Select mode on a Session list adds Group (existing / new / remove)
+  and Archive / Unarchive; group headers have a ⋯ menu (rename, delete — Sessions are kept).
+- Lists render sections only when the project has groups or archived Sessions: groups, then
+  "Sessions", then "Archived" (collapsed by default; open state per project in localStorage).
+- Archived = explicit mark (lapses once the Session is active again, like CC) or auto: finished,
+  ungrouped, and inactive for `autoArchiveDays` (Settings: Never/1/2/7/14 days, default 14).
+  Opening an archived Session unarchives it. Home hides explicitly archived Sessions only.
+- Org data lives in its own `ORG#` item because Bridge sync replaces SESS# rows whole. The GET
+  returns `pinnedSessions` (rows of grouped / unarchived Sessions) so they show before their
+  page loads; while Archived is collapsed, preloading stops once pages are past the cutoff.
+- Code: `server/src/session_org.py`, `web/js/session-org.js`, `web/js/components/session-org-modal.js`.
+
 ### Phase 3: LATER — Production polish
 - Harden the existing persisted `~/.baton-bridge/synced.json` recovery path
 
@@ -348,6 +361,9 @@ BridgeSessions   PK: accountId (SHA256(apiKey)[:16])
       → status (running/needs_input/completed), preview, model, size, lastActive,
         runtime, nativeSessionId, modelProvider, clientSource, cliVersion,
         isAgent, agentName, agentDetail
+  SK: ORG#<device>#<projectHash>            entityType=session-org — app-only groups + archive marks
+      → groups [{id,name}], marks {sid: {g, a, u}}, rev (optimistic writes; Bridge never touches it)
+  SK: PREF#session-org                      entityType=preference — autoArchiveDays
   GSI accountId-activeStatus-index (sparse, ProjectionType ALL):
       activeStatus = "running" | "needs_input"      (active sessions)
                    | "done#<lastActive>"            (every completed session)
@@ -389,6 +405,9 @@ POST /api/auth/start-token                  — 10-minute token for Setup's Star
 GET  /auth/install?t=…                      — install script for a token (public; the token stands in for the key)
 POST /api/bridge/delete-device              — remove a device and make its Bridge uninstall itself
 GET  /api/version                           — app and Bridge release versions
+GET  /api/bridge/session-org?device&project  — Session groups + archive marks (+ pinned rows)
+POST /api/bridge/session-org                 — archive/unarchive/move/ungroup/create|rename|delete_group
+GET/POST /api/bridge/session-org-settings    — autoArchiveDays (0/1/2/7/14, default 14)
 ```
 
 ### WebSocket (real-time)

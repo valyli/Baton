@@ -77,6 +77,8 @@
   .voice-settings[hidden] { display: none; }
   .voice-settings h2 { margin: 0; }
   .voice-settings .hint { margin: 0; }
+  .session-org-status { color: var(--danger); }
+  .session-org-status:empty { display: none; }
   .switch { appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: 44px; height: 26px; margin: 0; border-radius: 13px; background: var(--switch-track); position: relative; cursor: pointer; transition: background .15s; }
   .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--switch-knob); transition: transform .15s; }
   .switch:checked { background: var(--success-solid); }
@@ -158,6 +160,20 @@
       <button class="platform-option" data-theme-option="dark">Dark</button>
     </div>
   </div>
+</div>
+<div id="sessionOrgSettings" class="section">
+  <div class="setting-row">
+    <strong>Auto-archive</strong>
+    <div class="platform-switch" role="group" aria-label="Archive inactive Sessions after">
+      <button class="platform-option" data-auto-archive="0">Never</button>
+      <button class="platform-option" data-auto-archive="1">1d</button>
+      <button class="platform-option" data-auto-archive="2">2d</button>
+      <button class="platform-option" data-auto-archive="7">7d</button>
+      <button class="platform-option" data-auto-archive="14">14d</button>
+    </div>
+  </div>
+  <p class="hint">Finished Sessions not in a group move to Archived after this many days without activity. Opening one brings it back.</p>
+  <p class="hint session-org-status" role="status"></p>
 </div>
 <div id="voiceSettings" class="section voice-settings" hidden>
   <h2>Voice</h2>

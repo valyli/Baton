@@ -15,6 +15,7 @@ import '../css/project-files.css';
 import '../css/git-status.css';
 import '../css/workspace-header.css';
 import '../css/copy.css';
+import '../css/session-org.css';
 import './voice-mode.js';
 import '../css/voice.css';
 import './globals.js';   // defines window.loadViewerLibs (does NOT download libs yet)
