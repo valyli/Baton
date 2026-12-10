@@ -19,6 +19,7 @@ COPY bridge_read.py .
 COPY bridge_ws.py .
 COPY notifications.py .
 COPY voice.py .
+COPY session_org.py .
 COPY message_history.py .
 COPY terminal_ws.py terminal_direct_ws.py realtime_direct_ws.py preview_tunnel_ws.py ./
 COPY project/ project/

@@ -1,15 +1,20 @@
 /* Session list sections: groups, the main list and Archived (web/js/session-org.js). */
 .list.sectioned { padding-top: 0; }
 .org-head {
-  display: flex; align-items: center; gap: 8px;
-  min-height: 40px; padding: 6px 12px 6px 16px;
+  display: flex; align-items: center;
+  padding-right: 12px;
   border-bottom: 1px solid var(--divider);
   background: var(--surface);
-  color: var(--text-secondary); font-size: 12px; font-weight: 600;
+}
+.org-toggle {
+  display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0;
+  min-height: 40px; padding: 6px 0 6px 16px;
+  border: 0; background: none; text-align: left;
+  color: var(--text-secondary); font: inherit; font-size: 12px; font-weight: 600;
   letter-spacing: 0.02em; text-transform: uppercase;
   cursor: pointer; -webkit-user-select: none; user-select: none;
 }
-.org-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.org-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .org-chevron { flex: 0 0 auto; transition: transform 0.15s; }
 .org-head.open .org-chevron { transform: rotate(90deg); }
 .org-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
@@ -19,15 +24,15 @@
 }
 .org-menu {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 32px; height: 28px; margin-left: auto; padding: 0;
+  flex: 0 0 auto; width: 32px; height: 28px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--text-secondary); cursor: pointer;
 }
 .org-menu:focus-visible { outline: 2px solid var(--accent); }
 @media (hover: hover) and (pointer: fine) {
-  .org-head:hover .org-name { color: var(--text-primary); }
+  .org-toggle:hover .org-name { color: var(--text-primary); }
   .org-menu:hover { background: var(--surface-raised); color: var(--text-primary); }
 }
-html.native-mobile .org-head { min-height: 44px; font-size: 13px; }
+html.native-mobile .org-toggle { min-height: 44px; font-size: 13px; }
 
 .session-org-modal .org-pick-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; max-height: 40vh; overflow-y: auto; }
 .session-org-modal .org-pick {
@@ -45,4 +50,12 @@ html.native-mobile .org-head { min-height: 44px; font-size: 13px; }
 .session-org-modal .org-delete-hint { margin: 16px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 @media (hover: hover) and (pointer: fine) {
   .session-org-modal .org-pick:hover { border-color: var(--accent); }
+}
+
+/* Select-mode Group / Archive buttons: icon only on phones. */
+.org-action svg { flex: 0 0 auto; }
+@media (max-width: 520px) {
+  .org-action .org-action-label { display: none; }
+  html #top-right.select-actions .text-btn.org-action,
+  html.native-mobile #top-right.select-actions .text-btn.org-action { padding: 0 8px; }
 }

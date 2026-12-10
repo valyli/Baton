@@ -142,8 +142,14 @@ test('Session list shows groups and a collapsed Archived section, and select mod
     await new Promise(function (resolve) { setTimeout(resolve, 20); });
     assert.equal(calls.filter(function (c) { return c.params.cursor; }).length, 0);
 
+    // Toggle and menu are sibling buttons; keyboard focus survives the re-render.
+    assert.equal(content.querySelector('[data-section="archived"] > button.org-toggle').getAttribute('aria-expanded'), 'false');
+    assert.ok(content.querySelector('[data-section="g:g1"] > button.org-menu'));
+    content.querySelector('[data-section="archived"] > .org-toggle').focus();
     await toggle('[data-section="archived"]');
     assert.equal(content.querySelectorAll('.item[data-archived]').length, LIST_PAGE_SIZE - 3);
+    assert.equal(window.document.activeElement, content.querySelector('[data-section="archived"] > .org-toggle'));
+    assert.equal(window.document.activeElement.getAttribute('aria-expanded'), 'true');
     content.scrollTop = content.scrollHeight;
     content.dispatchEvent(new window.Event('scroll'));
     await waitFor(function () { return calls.some(function (c) { return c.params.cursor === 'page-2'; }); });

@@ -490,10 +490,15 @@ function updateBreadcrumb() {
   topRight.classList.toggle('select-actions', state.selectMode);
   if (state.selectMode) {
     var n = state.selected.size;
+    var archiveLabel = n && selectedSessionsArchived() ? 'Unarchive' : 'Archive';
+    // Icon + label; narrow screens keep only the icon so Cancel and Delete still fit.
     var orgButtons = state.selectType === 'session'
-      ? '<button class="text-btn" ' + (n ? '' : 'disabled') + ' onclick="openSessionGroupPicker()">Group</button>'
-        + '<button class="text-btn" ' + (n ? '' : 'disabled') + ' onclick="archiveSelectedSessions(this)">'
-        + (n && selectedSessionsArchived() ? 'Unarchive' : 'Archive') + '</button>'
+      ? '<button class="text-btn org-action" ' + (n ? '' : 'disabled') + ' onclick="openSessionGroupPicker()"'
+        + ' aria-label="Group" title="Group">' + GROUP_ICON_SVG + '<span class="org-action-label">Group</span></button>'
+        + '<button class="text-btn org-action" ' + (n ? '' : 'disabled') + ' onclick="archiveSelectedSessions(this)"'
+        + ' aria-label="' + archiveLabel + '" title="' + archiveLabel + '">'
+        + (archiveLabel === 'Archive' ? ARCHIVE_ICON_SVG : UNARCHIVE_ICON_SVG)
+        + '<span class="org-action-label">' + archiveLabel + '</span></button>'
       : '';
     topRight.innerHTML = '<button class="text-btn" onclick="exitSelectMode()">Cancel</button>' + orgButtons
       + '<button class="text-btn danger" ' + (n ? '' : 'disabled') + ' onclick="openDeleteModal()">Delete' + (n ? '<span class="sel-count">' + n + '</span>' : '') + '</button>';
@@ -1551,14 +1556,24 @@ function sessionsHtml(device, projectHash, data, sel) {
   return '<div class="list sectioned' + (sel ? ' select-mode' : '') + '">' + html + '</div>';
 }
 
+var GROUP_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+  + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>';
+var ARCHIVE_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+  + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/>'
+  + '<path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg>';
+var UNARCHIVE_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+  + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/>'
+  + '<path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="m9 15 3-3 3 3"/><path d="M12 12v6"/></svg>';
+
+// The toggle and the group menu are sibling buttons, so both stay reachable by keyboard and screen readers.
 function orgHeadHtml(key, name, count, open, menu) {
-  return '<div class="org-head' + (open ? ' open' : '') + '" data-section="' + esc(key) + '" role="button" tabindex="0"'
-    + ' aria-expanded="' + open + '" onclick="toggleOrgSection(this)">'
+  return '<div class="org-head' + (open ? ' open' : '') + '" data-section="' + esc(key) + '">'
+    + '<button class="org-toggle" type="button" aria-expanded="' + open + '" onclick="toggleOrgSection(this.parentNode)">'
     + '<svg class="org-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
     + ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
-    + '<span class="org-name">' + esc(name) + '</span><span class="org-count">' + esc(count) + '</span>'
+    + '<span class="org-name">' + esc(name) + '</span><span class="org-count">' + esc(count) + '</span></button>'
     + (menu ? '<button class="org-menu" type="button" aria-label="Group options" title="Group options"'
-      + ' onclick="event.stopPropagation();openOrgGroupMenu(this)">'
+      + ' onclick="openOrgGroupMenu(this)">'
       + '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">'
       + '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' : '')
     + '</div>';
@@ -1622,11 +1637,14 @@ async function rerenderSessionList(keepHead) {
   };
   var head = keepHead && findHead();
   var headTop = head ? head.getBoundingClientRect().top : 0;
+  var focused = head && head.contains(document.activeElement) ? document.activeElement.className : '';
   renderListEntry(list.options, list.entry, content.scrollTop, head ? null : captureListAnchor(content));
   if (head) {
     var next = findHead();
     if (next) content.scrollTop += layoutPixels(next.getBoundingClientRect().top - headTop);
     list.entry.scrollTop = content.scrollTop;
+    var refocus = next && focused && next.querySelector('.' + focused.split(' ')[0]);
+    if (refocus) refocus.focus({ preventScroll: true });
   }
   if (state.selectMode) updateBreadcrumb();
   maybeLoadNextListPage();
@@ -1758,13 +1776,6 @@ function renderSessions(device, projectHash, data) {
   var list = content.querySelector('.list');
   attachSessionIdCopy(list);
   attachSessionSecondaryToggles(list);
-  list.querySelectorAll('.org-head').forEach(function (head) {
-    head.addEventListener('keydown', function (event) {
-      if (event.target !== head || (event.key !== 'Enter' && event.key !== ' ')) return;
-      event.preventDefault();
-      toggleOrgSection(head);
-    });
-  });
   attachLongPress(content, 'session');
   showStats(data.sessions.length + ' session(s)');
 }

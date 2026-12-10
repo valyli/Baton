@@ -121,6 +121,25 @@ test('fetch and update cache the org, correct clock skew and drop the home cache
   assert.deepEqual(org.peekSessionOrg('D', 'P').marks, {});
 });
 
+test('a read that started before a write cannot undo it, and cached skew stays put', async () => {
+  let release;
+  window.api = () => new Promise(resolve => { release = resolve; });
+  window.apiPost = async () => ({ groups: [], marks: { s: { u: 1 } }, rev: 4, autoArchiveDays: 14, pinnedSessions: [] });
+  const reading = org.fetchSessionOrg('D', 'R');
+  await org.updateSessionOrg('D', 'R', 'unarchive', { sessionIds: ['s'] });
+  release({ groups: [], marks: { s: { a: 1 } }, rev: 3, autoArchiveDays: 14, pinnedSessions: [], now: Date.now() });
+  assert.deepEqual((await reading).marks, { s: { u: 1 } });
+
+  // A later read is trusted even with a lower rev (the record may have been recreated).
+  window.api = async () => ({ groups: [], marks: {}, rev: 1, autoArchiveDays: 14, pinnedSessions: [], now: Date.now() + 60000 });
+  assert.equal((await org.fetchSessionOrg('D', 'R')).rev, 1);
+
+  const stored = JSON.parse(localStorage.getItem('apeek_session_org:D:R'));
+  stored.now -= 3 * DAY; // what an old cache looks like
+  localStorage.setItem('apeek_session_org:D:S', JSON.stringify(stored));
+  assert.ok(Math.abs(org.orgNow(org.peekSessionOrg('D', 'S')) - (Date.now() + 60000)) < 1000);
+});
+
 test('settings buttons reflect the server value and roll back a failed save', async () => {
   document.body.innerHTML = '<div id="sessionOrgSettings">'
     + [0, 1, 2, 7, 14].map(d => `<button data-auto-archive="${d}"></button>`).join('')

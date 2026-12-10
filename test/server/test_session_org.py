@@ -1,4 +1,6 @@
 import asyncio
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -98,10 +100,10 @@ def test_apply_op_groups_archive_and_prunes_empty_marks():
     assert org["marks"]["a"] == {"g": gid, "a": 20}
     org, _ = session_org.apply_op(org, "unarchive", ["a"], now_ms=30)
     assert org["marks"]["a"] == {"g": gid, "u": 30}
-    org, _ = session_org.apply_op(org, "delete_group", group_id=gid)
+    org, _ = session_org.apply_op(org, "delete_group", group_id=gid, now_ms=40)
     assert org["groups"] == []
     assert org["marks"] == {"a": {"u": 30}, "c": {"a": 20}}
-    org, _ = session_org.apply_op(org, "ungroup", ["c"])
+    org, _ = session_org.apply_op(org, "ungroup", ["c"], now_ms=40)
     assert "b" not in org["marks"]
 
 
@@ -116,6 +118,23 @@ def test_apply_op_groups_archive_and_prunes_empty_marks():
 def test_apply_op_rejects_bad_input(op, kwargs):
     with pytest.raises(HTTPException):
         session_org.apply_op({}, op, **kwargs)
+
+
+@pytest.mark.parametrize("sid", ["", "a#b", "x" * 129, "a b", 7])
+def test_apply_op_rejects_bad_session_ids(sid):
+    with pytest.raises(HTTPException):
+        session_org.apply_op({}, "archive", [sid])
+
+
+def test_apply_op_drops_unarchive_marks_once_they_no_longer_matter():
+    now = 100 * session_org.DAY_MS
+    org = {"groups": [], "marks": {
+        "stale": {"u": now - session_org.UNARCHIVE_TTL_MS - 1},
+        "fresh": {"u": now - session_org.DAY_MS},
+        "grouped": {"g": "g1", "u": 1},
+    }}
+    org, _ = session_org.apply_op(org, "archive", ["s1"], now_ms=now)
+    assert sorted(org["marks"]) == ["fresh", "grouped", "s1"]
 
 
 def test_apply_op_limits_group_count():
@@ -161,6 +180,29 @@ def test_pinned_sessions_skip_missing_and_child_rows(table):
     post("archive", sessionIds=["s2"])
     loaded = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
     assert sorted(s["sessionId"] for s in loaded["pinnedSessions"]) == ["s1", "s3"]
+
+
+def test_pinned_unarchive_marks_follow_the_auto_archive_window(table):
+    now = session_org._now_ms()
+    table.items[("acct", "ORG#Mac#p1")] = {"accountId": "acct", "sk": "ORG#Mac#p1", "groups": [], "rev": 3,
+                                          "marks": {"s1": {"u": now - 3 * session_org.DAY_MS}, "s2": {"u": now}}}
+    loaded = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
+    assert loaded["rev"] == 3
+    assert sorted(s["sessionId"] for s in loaded["pinnedSessions"]) == ["s1", "s2"]
+    table.items[("acct", session_org.PREF_SK)] = {"accountId": "acct", "sk": session_org.PREF_SK, "autoArchiveDays": 2}
+    loaded = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
+    assert [s["sessionId"] for s in loaded["pinnedSessions"]] == ["s2"]
+    table.items[("acct", session_org.PREF_SK)]["autoArchiveDays"] = 0
+    loaded = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
+    assert loaded["pinnedSessions"] == []
+
+
+def test_server_image_copies_every_api_module():
+    src = Path(session_org.__file__).parent
+    dockerfile = (src / "Dockerfile").read_text()
+    copied = set(re.findall(r"[\w.]+\.py", " ".join(l for l in dockerfile.splitlines() if l.startswith("COPY"))))
+    modules = {p.name for p in src.glob("*.py")} - {"notification_worker.py"}
+    assert modules <= copied, sorted(modules - copied)
 
 
 def test_write_retries_on_concurrent_change(table):

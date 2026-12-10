@@ -8,6 +8,8 @@ export const AUTO_ARCHIVE_CHOICES = [0, 1, 2, 7, 14];
 export const DEFAULT_AUTO_ARCHIVE_DAYS = 14;
 
 const memory = new Map();
+const writtenAt = new Map(); // key → writeCount when its last write returned
+let writeCount = 0;
 
 function orgKey(device, project) {
   return device + ':' + project;
@@ -21,15 +23,20 @@ function normalize(payload, previous) {
       ? payload.autoArchiveDays
       : (previous ? previous.autoArchiveDays : DEFAULT_AUTO_ARCHIVE_DAYS),
     pinnedSessions: Array.isArray(payload.pinnedSessions) ? payload.pinnedSessions.filter(s => s && s.sessionId) : [],
-    skew: payload.now ? payload.now - Date.now() : 0,
+    rev: Number(payload.rev) || 0,
+    // Cached copies carry the skew measured when they arrived; payload.now is stale by then.
+    skew: typeof payload.skew === 'number' ? payload.skew : (payload.now ? payload.now - Date.now() : 0),
   };
 }
 
-function remember(device, project, payload) {
+function remember(device, project, payload, startedAt) {
   const key = orgKey(device, project);
-  const org = normalize(payload, memory.get(key));
+  const previous = peekSessionOrg(device, project);
+  // A GET that started before a write returned may land after it; keep the newer revision.
+  if (previous && startedAt < (writtenAt.get(key) || 0) && (Number(payload.rev) || 0) < previous.rev) return previous;
+  const org = normalize(payload, previous);
   memory.set(key, org);
-  try { localStorage.setItem(STORE_PREFIX + key, JSON.stringify(payload)); } catch (e) {}
+  try { localStorage.setItem(STORE_PREFIX + key, JSON.stringify({ ...payload, skew: org.skew })); } catch (e) {}
   return org;
 }
 
@@ -48,13 +55,16 @@ export function peekSessionOrg(device, project) {
 }
 
 export async function fetchSessionOrg(device, project) {
-  return remember(device, project, await window.api('/api/bridge/session-org', { device, project }));
+  const startedAt = writeCount;
+  return remember(device, project, await window.api('/api/bridge/session-org', { device, project }), startedAt);
 }
 
 export async function updateSessionOrg(device, project, op, extra) {
   const payload = await window.apiPost('/api/bridge/session-org', { device, project, op, ...extra });
   localStorage.removeItem('apeek_home_cache');
-  return remember(device, project, payload);
+  const org = remember(device, project, payload, Infinity);
+  writtenAt.set(orgKey(device, project), ++writeCount);
+  return org;
 }
 
 export function orgNow(org) {

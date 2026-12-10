@@ -401,7 +401,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
         _to_session(item, False)
         for item in done_items
         if not item.get("parentSessionId")
-    ][:20]
+    ]
 
     completed_sessions = [
         _to_session(item, True)
@@ -409,7 +409,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
         if not item.get("parentSessionId")
     ]
     sessions = session_org.hide_archived(sessions, archive_marks)
-    recent_sessions = session_org.hide_archived(recent_sessions, archive_marks)
+    recent_sessions = session_org.hide_archived(recent_sessions, archive_marks)[:20]
     completed_sessions = session_org.hide_archived(completed_sessions, archive_marks)
     projects = _recent_projects(sessions, completed_sessions)
     return {

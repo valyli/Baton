@@ -29,6 +29,11 @@ MAX_GROUPS = 50
 MAX_GROUP_NAME = 60
 MAX_IDS_PER_OP = 500
 MAX_MARKS = 5000
+MAX_SESSION_ID = 128
+SESSION_ID_RE = re.compile(r"[A-Za-z0-9._:-]+")
+DAY_MS = 86_400_000
+# An unarchive mark only matters while it is newer than the longest auto-archive age.
+UNARCHIVE_TTL_MS = max(AUTO_ARCHIVE_CHOICES) * DAY_MS
 WRITE_RETRIES = 5
 OPS = ("archive", "unarchive", "move", "ungroup", "create_group", "rename_group", "delete_group")
 
@@ -64,9 +69,11 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None):
     now_ms = _now_ms() if now_ms is None else now_ms
     groups = [dict(g) for g in org.get("groups", [])]
     marks = {sid: dict(m) for sid, m in org.get("marks", {}).items()}
-    ids = [sid for sid in dict.fromkeys(session_ids) if isinstance(sid, str) and sid]
+    ids = list(dict.fromkeys(session_ids))
     if len(ids) > MAX_IDS_PER_OP:
         raise HTTPException(status_code=400, detail="Too many sessions")
+    if any(not isinstance(sid, str) or len(sid) > MAX_SESSION_ID or not SESSION_ID_RE.fullmatch(sid) for sid in ids):
+        raise HTTPException(status_code=400, detail="Invalid session id")
     group_ids = {g["id"] for g in groups}
     created = ""
 
@@ -114,7 +121,10 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None):
     else:
         raise HTTPException(status_code=400, detail="Unknown operation")
 
-    marks = {sid: m for sid, m in marks.items() if m}
+    marks = {
+        sid: m for sid, m in marks.items()
+        if m and not (set(m) == {"u"} and now_ms - m["u"] > UNARCHIVE_TTL_MS)
+    }
     if len(marks) > MAX_MARKS:
         raise HTTPException(status_code=400, detail="Too many marked sessions")
     return {"groups": groups, "marks": marks}, created
@@ -150,9 +160,10 @@ def read_auto_archive_days(table, account_id):
     return days if days in AUTO_ARCHIVE_CHOICES else DEFAULT_AUTO_ARCHIVE_DAYS
 
 
-def _pinned_rows(table, account_id, device, project, marks):
-    """List rows for grouped and unarchived sessions, so they show regardless of paging."""
-    sids = [sid for sid, m in marks.items() if m.get("g") or m.get("u")]
+def _pinned_rows(table, account_id, device, project, marks, days):
+    """List rows for grouped and recently unarchived sessions, so they show regardless of paging."""
+    cutoff = _now_ms() - days * DAY_MS
+    sids = [sid for sid, m in marks.items() if m.get("g") or (days and m.get("u", 0) > cutoff)]
     rows = []
     client = table.meta.client
     for start in range(0, len(sids), 100):
@@ -162,21 +173,27 @@ def _pinned_rows(table, account_id, device, project, marks):
             "ProjectionExpression": bridge_read.LEGACY_SESSION_LIST_PROJECTION,
             "ExpressionAttributeNames": bridge_read.LEGACY_SESSION_LIST_ATTRIBUTE_NAMES,
         }}
-        for _ in range(5):
+        for attempt in range(5):
+            if attempt:
+                time.sleep(0.05 * 2 ** attempt)
             response = client.batch_get_item(RequestItems=request)
             rows.extend(response.get("Responses", {}).get(table.name, []))
             request = response.get("UnprocessedKeys") or {}
             if not request:
                 break
+        if request:
+            print(f"[session-org] pinned rows incomplete for {device}/{project}")
     return [bridge_read.session_list_entry(row) for row in rows if not row.get("parentSessionId")]
 
 
 def _payload(table, account_id, device, project, org):
+    days = read_auto_archive_days(table, account_id)
     return {
         "groups": org["groups"],
         "marks": org["marks"],
-        "autoArchiveDays": read_auto_archive_days(table, account_id),
-        "pinnedSessions": _pinned_rows(table, account_id, device, project, org["marks"]),
+        "rev": org["rev"],
+        "autoArchiveDays": days,
+        "pinnedSessions": _pinned_rows(table, account_id, device, project, org["marks"], days),
         "now": _now_ms(),
     }
 
