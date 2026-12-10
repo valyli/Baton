@@ -11,7 +11,7 @@ import { createListPageStore, LIST_PAGE_SIZE } from './list-pagination.js';
 import {
   attachEdgeBackGesture,
   markCurrentRoute,
-  prepareNavigation,
+  prepareNavigation as prepareEdgeNavigation,
   savePagePreview,
   takePreviousNavigation,
 } from './edge-back.js';
@@ -35,10 +35,15 @@ import { showToast } from './components/toast.js';
 import {
   fetchSessionOrg,
   forgetSessionOrgIds,
+  groupColor,
   isSectionOpen,
+  isUnread,
+  markSessionSeen,
   mergedSessions,
+  navigableSessions,
   orgNow,
   peekSessionOrg,
+  seenLocally,
   sessionPlacement,
   sessionSections,
   setSectionOpen,
@@ -184,6 +189,7 @@ function sessionOrgButtons() {
   var group = currentSessionGroup();
   var groupTitle = group ? 'Group: ' + group.name : 'Add to group';
   return '<button class="session-meta-button session-group-button' + (group ? ' has-group' : '') + '" type="button"'
+    + (group ? ' data-group-color="' + groupColor(group) + '"' : '')
     + ' title="' + esc(groupTitle) + '" aria-label="' + esc(groupTitle) + '"'
     + ' onclick="event.stopPropagation();openCurrentSessionGroupPicker()">' + GROUP_ICON_SVG
     + '<i class="session-meta-label">' + esc(group ? group.name : 'Group') + '</i></button>'
@@ -582,7 +588,8 @@ function updateBreadcrumb() {
   el.innerHTML = '<div class="breadcrumb-nav' + (expanded ? ' expanded' : '')
     + '" data-session-id="' + esc(titleSession) + '" onclick="toggleBreadcrumbExpand(this)">'
     + parts.join('<span class="breadcrumb-sep">/</span>') + titleHtml + titleMeta
-    + '</div>';
+    + '</div>' + (titleMeta ? sessionStepHtml() : '');
+  updateSessionStepButtons();
   el.classList.toggle('session-detail', !!state.appState.session);
   var title = el.querySelector('.breadcrumb-title');
   if (title && state.appState.session !== '__new__') {
@@ -1390,6 +1397,11 @@ function openSession(el) {
 
 async function openNotificationSession(target) {
   window.closeProjectTerminal?.({ keepAlive: false });
+  markLeavingSessionSeen({
+    device: target.device,
+    project: { hash: target.projectHash },
+    session: target.rootSessionId || target.sessionId,
+  });
   state.appState = {
     device: target.device,
     project: { hash: target.projectHash, name: target.projectName || target.projectHash },
@@ -1494,6 +1506,7 @@ function refreshForegroundView() {
 function handleVisibilityChange() {
   if (document.visibilityState === 'hidden') {
     _pageWasHidden = true;
+    markCurrentSessionSeen();
     return;
   }
   if (!_pageWasHidden) return;
@@ -1557,22 +1570,25 @@ function sessionsHtml(device, projectHash, data, sel) {
       + '<button class="modal-btn cancel" onclick="startNewSession(\'' + esc(projectHash) + '\')">Start a session</button></div>';
   }
   var org = peekSessionOrg(device, projectHash);
-  var sections = org ? sessionSections(org, data.sessions, orgNow(org)) : null;
-  var item = function (s) { return sessionItemHtml(device, projectHash, s, sel, ''); };
+  var now = orgNow(org);
+  var sections = org ? sessionSections(org, data.sessions, now) : null;
+  var item = function (s, color) {
+    return sessionItemHtml(device, projectHash, s, sel, '', { color: color, unread: isUnread(org, s, now) });
+  };
+  var items = function (list, color) { return list.map(function (s) { return item(s, color); }).join(''); };
   if (!sections || (!sections.groups.length && !sections.archived.length)) {
-    return '<div class="list' + (sel ? ' select-mode' : '') + '">'
-      + data.sessions.map(item).join('') + '</div>';
+    return '<div class="list' + (sel ? ' select-mode' : '') + '">' + items(data.sessions) + '</div>';
   }
   var open = function (key) { return isSectionOpen(device, projectHash, key); };
   var html = sections.groups.map(function (g) {
     var key = 'g:' + g.id;
-    return orgHeadHtml(key, g.name, String(g.sessions.length), open(key), true)
-      + (open(key) ? g.sessions.map(item).join('') : '');
+    return orgHeadHtml(key, g.name, String(g.sessions.length), open(key), true, g.color)
+      + (open(key) ? items(g.sessions, g.color) : '');
   }).join('');
   if (sections.groups.length) {
     html += orgHeadHtml('ungrouped', 'Sessions', String(sections.ungrouped.length), open('ungrouped'), false);
   }
-  if (!sections.groups.length || open('ungrouped')) html += sections.ungrouped.map(item).join('');
+  if (!sections.groups.length || open('ungrouped')) html += items(sections.ungrouped);
   var entry = _listPages.peek('sessions:' + device + ':' + projectHash);
   // Later pages can only hold archived Sessions if something archives them.
   var laterMayArchive = entry && entry.hasMore && (org.autoArchiveDays > 0
@@ -1600,11 +1616,12 @@ var UNARCHIVE_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="
   + '<path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="m9 15 3-3 3 3"/><path d="M12 12v6"/></svg>';
 
 // The toggle and the group menu are sibling buttons, so both stay reachable by keyboard and screen readers.
-function orgHeadHtml(key, name, count, open, menu) {
+function orgHeadHtml(key, name, count, open, menu, color) {
   return '<div class="org-head' + (open ? ' open' : '') + '" data-section="' + esc(key) + '">'
     + '<button class="org-toggle" type="button" aria-expanded="' + open + '" onclick="toggleOrgSection(this.parentNode)">'
     + '<svg class="org-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"'
     + ' stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>'
+    + (color ? '<span class="group-dot" data-group-color="' + color + '" aria-hidden="true"></span>' : '')
     + '<span class="org-name">' + esc(name) + '</span><span class="org-count">' + esc(count) + '</span></button>'
     + (menu ? '<button class="org-menu" type="button" aria-label="Group options" title="Group options"'
       + ' onclick="openOrgGroupMenu(this)">'
@@ -1613,7 +1630,9 @@ function orgHeadHtml(key, name, count, open, menu) {
     + '</div>';
 }
 
-function sessionItemHtml(device, projectHash, s, sel, archived) {
+// `mark`: { color } of the Session's group, { unread } when it finished and has not been opened since.
+function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
+    mark = mark || {};
     var sessionHref = '#/' + encodeURIComponent(device) + '/' + encodeURIComponent(projectHash) + '/' + s.sessionId;
     var agentCount = Math.max(0, Number(s.agentCount) || 0);
     var agentBadge = s.isAgent && !agentCount ? '<span class="badge agent">Agent</span>' : '';
@@ -1641,9 +1660,9 @@ function sessionItemHtml(device, projectHash, s, sel, archived) {
       : '<span class="session-secondary-static">' + metadata + '</span>';
     // Nav onclick always baked; in select mode the capture click handler intercepts + toggles.
     var onclick = 'if(window.getSelection().toString())return false;openSession(this);return false;';
-    return '<a class="item session-item" data-id="' + esc(s.sessionId) + '" href="' + sessionHref + '" data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-runtime="' + runtime + '" data-isagent="' + (s.isAgent ? 'true' : '') + '"' + (archived ? ' data-archived="1"' : '') + ' onclick="' + onclick + '">'
+    return '<a class="item session-item' + (mark.unread ? ' unread' : '') + '" data-id="' + esc(s.sessionId) + '" href="' + sessionHref + '" data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-runtime="' + runtime + '" data-isagent="' + (s.isAgent ? 'true' : '') + '"' + (archived ? ' data-archived="1"' : '') + (mark.color ? ' data-group-color="' + mark.color + '"' : '') + ' onclick="' + onclick + '">'
       + (sel ? selectBox(s.sessionId) : '')
-      + '<div class="item-main"><div class="item-top"><span class="title">' + esc(title) + '</span>'
+      + '<div class="item-main"><div class="item-top">' + (mark.unread ? UNREAD_DOT_HTML : '') + '<span class="title">' + esc(title) + '</span>'
       + sessionRenameButton()
       + '<span class="session-badges">' + agentBadge + childAgentsBadge + statusBadge + runtimeIcon(s.sessionId, runtime) + '</span></div>'
       + '<div class="item-bottom session-item-bottom"><span class="session-secondary-slot">' + secondary + '</span>'
@@ -1817,11 +1836,276 @@ function openOrgGroupMenu(button) {
   var list = activeSessionList();
   var count = sessionSections(org, list ? list.entry.items : [], orgNow(org)).groups
     .find(function (g) { return g.id === id; }).sessions.length;
+  var device = app.device;
+  var projectHash = app.project.hash;
+  var keepOpen = async function (op, extra) {
+    await updateSessionOrg(device, projectHash, op, Object.assign({ groupId: id }, extra));
+    await rerenderSessionList('g:' + id);
+  };
   openGroupMenu({
     group: group,
     count: count,
+    position: function () {
+      var groups = (peekSessionOrg(device, projectHash) || { groups: [] }).groups;
+      var index = groups.findIndex(function (g) { return g.id === id; });
+      return index < 0 ? null : { color: groupColor(groups[index]), index: index, total: groups.length };
+    },
     onRename: function (name) { return applySessionOrg('rename_group', { groupId: id, name: name }); },
     onDelete: function () { return applySessionOrg('delete_group', { groupId: id }); },
+    onColor: function (color) { return keepOpen('set_color', { color: color }); },
+    onMove: function (offset) { return keepOpen('move_group', { offset: offset }); },
+  });
+}
+
+var UNREAD_DOT_HTML = '<i class="unread-dot" role="img" aria-label="Unread" title="Finished — not opened yet"></i>';
+
+// ---- Unread dots: a Session counts as seen when it is opened, left, hidden, or stops running on screen ----
+var _seenWrites = new Map(); // device:project:sid → { again } while its write is in flight
+
+function sessionListRow(device, projectHash, sessionId) {
+  var entry = _listPages.peek('sessions:' + device + ':' + projectHash);
+  var org = peekSessionOrg(device, projectHash);
+  return mergedSessions(org, entry ? entry.items : []).find(function (s) { return s.sessionId === sessionId; }) || null;
+}
+
+function markViewedSeen(device, projectHash, sessionId) {
+  if (!device || !projectHash || !sessionId || sessionId === '__new__') return;
+  var key = device + ':' + projectHash + ':' + sessionId;
+  var pending = _seenWrites.get(key);
+  if (pending) { pending.again = true; return; }
+  pending = { again: false };
+  _seenWrites.set(key, pending);
+  var row = sessionListRow(device, projectHash, sessionId);
+  markSessionSeen(device, projectHash, sessionId, row && row.lastActive).catch(function () {}).then(function () {
+    _seenWrites.delete(key);
+    if (pending.again) markViewedSeen(device, projectHash, sessionId);
+  });
+}
+
+function markCurrentSessionSeen() {
+  var app = state.appState;
+  if (app.project) markViewedSeen(app.device, app.project.hash, app.session);
+}
+
+function markLeavingSessionSeen(target) {
+  var app = state.appState;
+  if (!app.project || !app.session || app.session === '__new__') return;
+  if (target && target.device === app.device && target.project?.hash === app.project.hash
+    && target.session === app.session) return;
+  markCurrentSessionSeen();
+}
+
+// Every route change goes through here, so leaving a Session marks it seen.
+function prepareNavigation(target) {
+  markLeavingSessionSeen(target);
+  return prepareEdgeNavigation(target);
+}
+
+// A Session that finishes while on screen has been seen. (window timers stop with the page.)
+var _watchedRun = { key: '', running: false };
+window.setInterval(function () {
+  var app = state.appState;
+  var key = app.project && app.session && app.session !== '__new__'
+    ? app.device + ':' + app.project.hash + ':' + app.session : '';
+  var running = !!state.wsRunning;
+  if (key && key === _watchedRun.key && _watchedRun.running && !running
+    && document.visibilityState === 'visible') markCurrentSessionSeen();
+  _watchedRun = { key: key, running: running };
+}, 2000);
+
+function sessionSeenLocally(device, projectHash, sessionId, lastActive) {
+  return seenLocally(device, projectHash, sessionId, lastActive);
+}
+
+// ---- Session page ∧ / ∨: the rows the project's list shows (session-org.js navigableSessions) ----
+var STEP_UP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"'
+  + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>';
+var STEP_DOWN_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"'
+  + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+var MAX_STEP_PAGES = 3;
+var _sessionNavLoads = {};
+
+function sessionStepHtml() {
+  return '<div class="session-step" role="group" aria-label="Switch session">'
+    + '<button class="session-step-button" type="button" data-step="-1" disabled title="Previous session (above in the list)"'
+    + ' aria-label="Previous session" onclick="event.stopPropagation();goToAdjacentSession(-1, this)">' + STEP_UP_SVG + '</button>'
+    + '<button class="session-step-button" type="button" data-step="1" disabled title="Next session (below in the list)"'
+    + ' aria-label="Next session" onclick="event.stopPropagation();goToAdjacentSession(1, this)">' + STEP_DOWN_SVG + '</button>'
+    + '</div>';
+}
+
+function adjacentSessions() {
+  var app = state.appState;
+  if (!app.project || !app.session || app.session === '__new__') return null;
+  var entry = _listPages.peek('sessions:' + app.device + ':' + app.project.hash);
+  if (!entry || !entry.loaded) return null;
+  var org = peekSessionOrg(app.device, app.project.hash);
+  var now = orgNow(org);
+  var isOpen = function (key) { return isSectionOpen(app.device, app.project.hash, key); };
+  var rows = navigableSessions(org, entry.items, now, isOpen);
+  // Later pages only add rows to the main list, and not once they are past the auto-archive age.
+  var tailOpen = !(org && org.groups.length) || isOpen('ungrouped');
+  return {
+    rows: rows,
+    index: rows.findIndex(function (s) { return s.sessionId === app.session; }),
+    canLoadMore: entry.hasMore && !!entry.nextCursor && tailOpen && !shouldPausePreload(org, entry.items, false, now),
+  };
+}
+
+function updateSessionStepButtons() {
+  var box = document.querySelector('#breadcrumb .session-step');
+  if (!box || box.dataset.loading) return;
+  var nav = adjacentSessions();
+  box.querySelector('[data-step="-1"]').disabled = !nav || nav.index <= 0;
+  box.querySelector('[data-step="1"]').disabled = !nav || !(nav.index + 1 < nav.rows.length || nav.canLoadMore);
+}
+
+// Opened from Home or a notification, the project's list may not be loaded yet.
+function ensureSessionNavList(device, projectHash) {
+  var options = sessionListOptions(device, projectHash);
+  var entry = _listPages.peek(options.key);
+  if (entry && entry.loaded) return Promise.resolve();
+  var cached = readListCache(options.key);
+  if (cached) {
+    _listPages.applyFirst(options.key, cached, options.itemsKey, options.idKey, false);
+    return Promise.resolve();
+  }
+  if (!_sessionNavLoads[options.key]) {
+    _sessionNavLoads[options.key] = options.fetchPage(null).then(function (page) {
+      writeListCache(options.key, page);
+      var current = _listPages.peek(options.key);
+      if (!current || !current.loaded) _listPages.applyFirst(options.key, page, options.itemsKey, options.idKey, false);
+    }).finally(function () { delete _sessionNavLoads[options.key]; });
+  }
+  return _sessionNavLoads[options.key];
+}
+
+async function loadMoreSessionRows(device, projectHash) {
+  var options = sessionListOptions(device, projectHash);
+  var entry = _listPages.peek(options.key);
+  if (!entry || !entry.hasMore || !entry.nextCursor) return false;
+  var cursor = entry.nextCursor;
+  var page = await options.fetchPage(cursor);
+  entry = _listPages.peek(options.key);
+  if (!entry) return false;
+  if (entry.nextCursor === cursor) _listPages.append(options.key, page, options.itemsKey, options.idKey);
+  return true;
+}
+
+// Load later pages until `found(nav)` holds; stops after MAX_STEP_PAGES or when the Session changes.
+async function loadSessionRowsUntil(found) {
+  var app = state.appState;
+  var device = app.device;
+  var projectHash = app.project.hash;
+  var sessionId = app.session;
+  var box = document.querySelector('#breadcrumb .session-step');
+  var nav = adjacentSessions();
+  if (box) box.dataset.loading = '1';
+  try {
+    for (var pages = 0; nav && !found(nav) && nav.canLoadMore && pages < MAX_STEP_PAGES; pages++) {
+      if (!await loadMoreSessionRows(device, projectHash)) break;
+      if (state.appState.session !== sessionId) return null;
+      nav = adjacentSessions();
+    }
+  } finally {
+    if (box) delete box.dataset.loading;
+  }
+  if (state.appState.session !== sessionId) return null;
+  updateSessionStepButtons();
+  return nav;
+}
+
+function prepareSessionStep(navVersion) {
+  var app = state.appState;
+  if (!app.project || !app.session || app.session === '__new__') return;
+  ensureSessionNavList(app.device, app.project.hash).then(function () {
+    if (navVersion !== _navVersion) return;
+    updateSessionStepButtons();
+    // An older Session from Home: find it on a later page so ∧ / ∨ start from its row.
+    var nav = adjacentSessions();
+    if (nav && nav.index < 0 && nav.canLoadMore) {
+      loadSessionRowsUntil(function (n) { return n.index >= 0; }).catch(function () {});
+    }
+  }, function () {});
+}
+
+async function goToAdjacentSession(step, button) {
+  if (button.disabled) return;
+  var sessionId = state.appState.session;
+  var nav = adjacentSessions();
+  if (!nav) return;
+  var target = nav.index + step >= 0 ? nav.rows[nav.index + step] : null;
+  if (!target && step > 0 && nav.canLoadMore) {
+    button.disabled = true;
+    nav = await loadSessionRowsUntil(function (n) { return n.index + 1 < n.rows.length; }).catch(function () { return null; });
+    if (!nav || state.appState.session !== sessionId) return;
+    target = nav.rows[nav.index + 1];
+  }
+  if (!target) return;
+  state.appState.isAgent = !!target.isAgent;
+  state.appState.runtime = sessionRuntime(target.sessionId);
+  loadMessages(target.sessionId, target.preview || '');
+}
+
+// ---- New Session: the group is chosen before the Session exists and applied after the first send ----
+var _newSessionGroup = null; // { id } of an existing group or { name } of one to create
+
+function newSessionGroupHtml() {
+  var app = state.appState;
+  var org = app.project && peekSessionOrg(app.device, app.project.hash);
+  var pick = _newSessionGroup;
+  var group = pick && pick.id && org ? org.groups.find(function (g) { return g.id === pick.id; }) : null;
+  var name = group ? group.name : (pick && pick.name) || '';
+  var color = group ? groupColor(group) : '';
+  return '<button class="new-session-group-button' + (name ? ' has-group' : '') + '" type="button"'
+    + (color ? ' data-group-color="' + color + '"' : '') + ' aria-haspopup="dialog"'
+    + ' onclick="openNewSessionGroupPicker()">' + GROUP_ICON_SVG
+    + (color ? '<span class="group-dot" aria-hidden="true"></span>' : '')
+    + '<span class="new-session-group-name">' + esc(name ? 'Group: ' + name : 'No group') + '</span>'
+    + '<span class="caret" aria-hidden="true">▾</span></button>';
+}
+
+function renderNewSessionGroup() {
+  var box = document.querySelector('.new-session-group');
+  if (box) box.innerHTML = newSessionGroupHtml();
+}
+
+async function openNewSessionGroupPicker() {
+  var app = state.appState;
+  if (app.session !== '__new__' || !app.project) return;
+  var org = peekSessionOrg(app.device, app.project.hash)
+    || await fetchSessionOrg(app.device, app.project.hash).catch(function () { return null; });
+  if (state.appState.session !== '__new__') return;
+  var pick = _newSessionGroup;
+  openGroupPicker({
+    count: 1,
+    title: 'Put the new session in',
+    noGroup: true,
+    currentLabel: 'Selected',
+    // A group still to be created has no row, so nothing shows as selected.
+    currentGroupId: pick ? pick.id || null : '',
+    groups: org ? org.groups : [],
+    anyGrouped: false,
+    onMove: function (groupId) { _newSessionGroup = { id: groupId }; renderNewSessionGroup(); },
+    onCreate: function (name) { _newSessionGroup = { name: name }; renderNewSessionGroup(); },
+    onUngroup: function () { _newSessionGroup = null; renderNewSessionGroup(); },
+  });
+}
+
+function applyNewSessionGroup(sessionId) {
+  var pick = _newSessionGroup;
+  _newSessionGroup = null;
+  var app = state.appState;
+  if (!pick || !app.project) return;
+  var device = app.device;
+  var projectHash = app.project.hash;
+  var write = pick.id
+    ? updateSessionOrg(device, projectHash, 'move', { groupId: pick.id, sessionIds: [sessionId] })
+    : updateSessionOrg(device, projectHash, 'create_group', { name: pick.name, sessionIds: [sessionId] });
+  write.then(function () {
+    if (state.appState.session === sessionId) updateBreadcrumb();
+  }, function (e) {
+    showToast('Could not put the session in the group: ' + e.message);
   });
 }
 
@@ -2182,6 +2466,8 @@ async function startNewSession(projectHash) {
   resetSessionThreads();
   deactivateList();
   document.body.classList.remove('browse-view');
+  markLeavingSessionSeen({ device: state.appState.device, project: state.appState.project, session: '__new__' });
+  _newSessionGroup = null;
   // A touch-scroll from the previous session can keep dispatching after the
   // route changes. Mark the new-session route before the async viewer load so
   // those stale events cannot re-show the session-only scroll indicator.
@@ -2241,6 +2527,7 @@ async function startNewSession(projectHash) {
       + '<img class="hero-logo" src="assets/baton-logo.svg" alt="">'
       + '<div class="hero-title">Baton</div>'
       + '<label class="agent-toggle" id="newAgentToggle"' + (runtime === 'claude' ? '' : ' hidden') + '><input type="checkbox" id="newAsAgent" onchange="onNewAsAgentToggle(this.checked)">Claude Agents Run in background</label>'
+      + '<div class="new-session-group">' + newSessionGroupHtml() + '</div>'
     + '</div>'
     + '<div class="messages runtime-' + runtime + '" hidden></div>';
   document.body.classList.add('new-session');
@@ -2298,6 +2585,8 @@ async function loadMessages(sessionId, preview, options) {
   state.wsRunning = false;
   updateBreadcrumb();
   refreshCurrentSessionOrg(myNav);
+  markCurrentSessionSeen();
+  prepareSessionStep(myNav);
   if (options.restoreGitStatus) openGitStatusPage({ restoring: true });
   // Skeleton before any await — loadViewerLibs can take a while and the old page would linger.
   var content = document.getElementById('content');
@@ -2673,6 +2962,7 @@ Object.assign(window, {
   exitSelectMode, toggleSelected, openDeleteModal, closeDeleteModal, submitDelete, onDeleteFilesToggle,
   toggleOrgSection, openOrgGroupMenu, openSessionGroupPicker, archiveSelectedSessions,
   openCurrentSessionGroupPicker, archiveCurrentSession,
+  goToAdjacentSession, openNewSessionGroupPicker, applyNewSessionGroup, sessionSeenLocally,
   startNewSession, onNewAsAgentToggle, toggleNewSessionRuntime, loadMessages, toggleActiveSessions,
   refreshSessionThreads, openAgentThreadsModal, closeAgentThreadsModal, switchAgentThread,
   openGitStatusPage,

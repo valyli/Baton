@@ -167,6 +167,20 @@ Done:
 - The open Session's title row also has Group (shows the group name; same picker, current group
   marked) and Archive (refused while running / needs input; on success returns to the list).
   When the title fits but these buttons do not, they move to a second line (`meta-below`).
+- Groups have one of 7 colours (no orange = unread, no yellow = Needs input): a dot on the header,
+  a stripe on its rows, the session-page Group button. New groups take an unused colour; older
+  groups without one get a hash of the id (`default_color` / `groupColor`). The ⋯ menu also sets
+  the colour and moves the group up / down, staying open.
+- Unread: a finished, unarchived Session active within 14 days whose lastActive is newer than
+  max(mark `r`, account `unreadSince`) + 3 s shows an orange dot + bold title (list and Home).
+  `r` (op `seen`) is written on open, leave, page hidden, and when a run ends on screen; the server
+  stores max(now, the row's lastActive capped at now + 1 h) so Bridge clock skew does not bring the
+  dot back. `unreadSince` is fixed on first read, so older Sessions never show one. Synced across devices.
+- The session title row has ∧ / ∨: the previous / next Session in the visible list order
+  (groups, Sessions; collapsed sections and Archived skipped), loading up to 3 more pages at the
+  end; a Session opened from Home or a notification loads its project's first page.
+- The New Session view has a group chip: the choice is applied once the Bridge returns the new
+  Session's id (`applyNewSessionGroup`); a new group name is created only then. Not remembered.
 - Org data lives in its own `ORG#` item because Bridge sync replaces SESS# rows whole. The GET
   returns `pinnedSessions` (rows of grouped / unarchived Sessions) so they show before their
   page loads; while Archived is collapsed, preloading stops once pages are past the cutoff.
@@ -365,8 +379,8 @@ BridgeSessions   PK: accountId (SHA256(apiKey)[:16])
         runtime, nativeSessionId, modelProvider, clientSource, cliVersion,
         isAgent, agentName, agentDetail
   SK: ORG#<device>#<projectHash>            entityType=session-org — app-only groups + archive marks
-      → groups [{id,name}], marks {sid: {g, a, u}}, rev (optimistic writes; Bridge never touches it)
-  SK: PREF#session-org                      entityType=preference — autoArchiveDays
+      → groups [{id,name,color}], marks {sid: {g, a, u, r}}, rev (optimistic writes; Bridge never touches it)
+  SK: PREF#session-org                      entityType=preference — autoArchiveDays, unreadSince
   GSI accountId-activeStatus-index (sparse, ProjectionType ALL):
       activeStatus = "running" | "needs_input"      (active sessions)
                    | "done#<lastActive>"            (every completed session)
@@ -397,7 +411,7 @@ POST /api/bridge/delete                     — delete Session/Project metadata 
 GET  /api/bridge/devices                    — device list (projectCount/sessionCount from aggregates; running/needsInput live)
 GET  /api/bridge/projects?device=X          — project list
 GET  /api/bridge/sessions?device=X&project=Y — session list
-GET  /api/bridge/active-sessions            — homepage: active (running+needs_input) + 20 most-recent completed (recentSessions)
+GET  /api/bridge/active-sessions            — homepage: active (running+needs_input) + 20 most-recent completed (recentSessions, `unread`)
 GET  /api/bridge/messages?session=X&after=ts&device=D&project=P — messages + current Session status
 POST /api/bridge/command-catalog            — bridge stores the full project command catalog in S3
 GET  /api/bridge/command-catalog/{ref}      — app reads the account-scoped command catalog
@@ -409,7 +423,7 @@ GET  /auth/install?t=…                      — install script for a token (pu
 POST /api/bridge/delete-device              — remove a device and make its Bridge uninstall itself
 GET  /api/version                           — app and Bridge release versions
 GET  /api/bridge/session-org?device&project  — Session groups + archive marks (+ pinned rows)
-POST /api/bridge/session-org                 — archive/unarchive/move/ungroup/create|rename|delete_group
+POST /api/bridge/session-org                 — archive/unarchive/move/ungroup/create|rename|delete_group/set_color/move_group/seen
 GET/POST /api/bridge/session-org-settings    — autoArchiveDays (0/1/2/7/14, default 14)
 ```
 

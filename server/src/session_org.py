@@ -1,9 +1,10 @@
 """
 Session groups and archive marks. App-only metadata kept beside the SESS# rows,
 because bridge sync replaces those rows whole.
-  ORG#<device>#<projectHash>  {groups: [{id, name}], marks: {sid: {g, a, u}}, rev}
-  PREF#session-org            {autoArchiveDays}
-Mark fields: g = group id, a = archived at (ms), u = unarchived at (ms).
+  ORG#<device>#<projectHash>  {groups: [{id, name, color}], marks: {sid: {g, a, u, r}}, rev}
+  PREF#session-org            {autoArchiveDays, unreadSince}
+Mark fields: g = group id, a = archived at (ms), u = unarchived at (ms), r = last seen (ms).
+A finished Session is unread while its lastActive is newer than r and unreadSince.
 """
 
 from fastapi import APIRouter, HTTPException, Request, Query
@@ -35,7 +36,15 @@ DAY_MS = 86_400_000
 # An unarchive mark only matters while it is newer than the longest auto-archive age.
 UNARCHIVE_TTL_MS = max(AUTO_ARCHIVE_CHOICES) * DAY_MS
 WRITE_RETRIES = 5
-OPS = ("archive", "unarchive", "move", "ungroup", "create_group", "rename_group", "delete_group")
+OPS = ("archive", "unarchive", "move", "ungroup", "create_group", "rename_group", "delete_group",
+       "set_color", "move_group", "seen")
+# No orange (unread dot) or yellow (Needs input).
+GROUP_COLORS = ("blue", "green", "purple", "pink", "cyan", "red", "gray")
+UNREAD_WINDOW_MS = 14 * DAY_MS
+# Activity this close to the last view still counts as seen (Bridge and server clocks differ).
+UNREAD_GRACE_MS = 3_000
+MAX_SEEN_IDS = 20
+MAX_SEEN_AHEAD_MS = 3_600_000
 
 
 def org_sk(device, project):
@@ -64,10 +73,20 @@ def _clean_name(name):
     return name
 
 
-def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None):
-    """Return (new_org, created_group_id). Pure: org is {groups, marks}."""
+def default_color(group_id):
+    """Colour of a group that never had one; web/js/session-org.js uses the same hash."""
+    return GROUP_COLORS[sum(ord(c) for c in group_id) % len(GROUP_COLORS)]
+
+
+def _with_colors(groups):
+    return [g if g.get("color") in GROUP_COLORS else {**g, "color": default_color(g["id"])} for g in groups]
+
+
+def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None, color="", offset=0, last_active=None):
+    """Return (new_org, created_group_id). Pure: org is {groups, marks}.
+    last_active ({sid: ms}) is only used by "seen"."""
     now_ms = _now_ms() if now_ms is None else now_ms
-    groups = [dict(g) for g in org.get("groups", [])]
+    groups = _with_colors([dict(g) for g in org.get("groups", [])])
     marks = {sid: dict(m) for sid, m in org.get("marks", {}).items()}
     ids = list(dict.fromkeys(session_ids))
     if len(ids) > MAX_IDS_PER_OP:
@@ -103,7 +122,10 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None):
         if len(groups) >= MAX_GROUPS:
             raise HTTPException(status_code=400, detail="Too many groups")
         created = uuid.uuid4().hex[:10]
-        groups.append({"id": created, "name": _clean_name(name)})
+        used = {g["color"] for g in groups}
+        free = [c for c in GROUP_COLORS if c not in used]
+        groups.append({"id": created, "name": _clean_name(name),
+                       "color": free[0] if free else GROUP_COLORS[len(groups) % len(GROUP_COLORS)]})
         for sid in ids:
             marks.setdefault(sid, {})["g"] = created
     elif op == "rename_group":
@@ -112,6 +134,26 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None):
         for g in groups:
             if g["id"] == group_id:
                 g["name"] = clean
+    elif op == "set_color":
+        need_group(group_id)
+        if color not in GROUP_COLORS:
+            raise HTTPException(status_code=400, detail="Invalid color")
+        for g in groups:
+            if g["id"] == group_id:
+                g["color"] = color
+    elif op == "move_group":
+        need_group(group_id)
+        index = next(i for i, g in enumerate(groups) if g["id"] == group_id)
+        target = max(0, min(len(groups) - 1, index + int(offset)))
+        groups.insert(target, groups.pop(index))
+    elif op == "seen":
+        if len(ids) > MAX_SEEN_IDS:
+            raise HTTPException(status_code=400, detail="Too many sessions")
+        for sid in ids:
+            # The Bridge stamps lastActive with its own clock; never record a view older than it.
+            seen = max(now_ms, min((last_active or {}).get(sid, 0), now_ms + MAX_SEEN_AHEAD_MS))
+            if marks.get(sid, {}).get("r", 0) < seen:
+                marks.setdefault(sid, {})["r"] = seen
     elif op == "delete_group":
         need_group(group_id)
         groups = [g for g in groups if g["id"] != group_id]
@@ -121,13 +163,24 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None):
     else:
         raise HTTPException(status_code=400, detail="Unknown operation")
 
-    marks = {
-        sid: m for sid, m in marks.items()
-        if m and not (set(m) == {"u"} and now_ms - m["u"] > UNARCHIVE_TTL_MS)
-    }
+    for m in marks.values():
+        if "u" in m and set(m) <= {"u", "r"} and now_ms - m["u"] > UNARCHIVE_TTL_MS:
+            m.pop("u")
+        if "r" in m and now_ms - m["r"] > UNREAD_WINDOW_MS:
+            m.pop("r")
+    marks = {sid: m for sid, m in marks.items() if m}
     if len(marks) > MAX_MARKS:
         raise HTTPException(status_code=400, detail="Too many marked sessions")
     return {"groups": groups, "marks": marks}, created
+
+
+def is_unread(mark, last_active_ms, status, unread_since, now_ms):
+    """Finished, not archived, and active since it was last opened (or since the feature shipped)."""
+    if _status_active(status) or not last_active_ms or now_ms - last_active_ms > UNREAD_WINDOW_MS:
+        return False
+    if explicitly_archived(mark, last_active_ms, status):
+        return False
+    return last_active_ms > max((mark or {}).get("r", 0), unread_since or 0) + UNREAD_GRACE_MS
 
 
 def _status_active(status):
@@ -151,28 +204,40 @@ def _read_org(table, account_id, device, project):
     item = table.get_item(
         Key={"accountId": account_id, "sk": org_sk(device, project)}, ConsistentRead=True,
     ).get("Item") or {}
-    return _plain({"groups": item.get("groups", []), "marks": item.get("marks", {}), "rev": item.get("rev", 0)})
+    org = _plain({"groups": item.get("groups", []), "marks": item.get("marks", {}), "rev": item.get("rev", 0)})
+    org["groups"] = _with_colors(org["groups"])
+    return org
+
+
+def read_prefs(table, account_id):
+    """{autoArchiveDays, unreadSince}. unreadSince is fixed on first read, so Sessions that
+    finished before unread dots existed never get one."""
+    item = _plain(table.get_item(Key={"accountId": account_id, "sk": PREF_SK}).get("Item") or {})
+    days = int(item.get("autoArchiveDays", DEFAULT_AUTO_ARCHIVE_DAYS))
+    since = item.get("unreadSince")
+    if not since:
+        since = _plain(table.update_item(
+            Key={"accountId": account_id, "sk": PREF_SK},
+            UpdateExpression="SET unreadSince = if_not_exists(unreadSince, :now), entityType = :type",
+            ExpressionAttributeValues={":now": _now_ms(), ":type": "preference"},
+            ReturnValues="ALL_NEW",
+        )["Attributes"])["unreadSince"]
+    return {"autoArchiveDays": days if days in AUTO_ARCHIVE_CHOICES else DEFAULT_AUTO_ARCHIVE_DAYS,
+            "unreadSince": since}
 
 
 def read_auto_archive_days(table, account_id):
-    item = table.get_item(Key={"accountId": account_id, "sk": PREF_SK}).get("Item") or {}
-    days = int(item.get("autoArchiveDays", DEFAULT_AUTO_ARCHIVE_DAYS))
-    return days if days in AUTO_ARCHIVE_CHOICES else DEFAULT_AUTO_ARCHIVE_DAYS
+    return read_prefs(table, account_id)["autoArchiveDays"]
 
 
-def _pinned_rows(table, account_id, device, project, marks, days):
-    """List rows for grouped and recently unarchived sessions, so they show regardless of paging."""
-    cutoff = _now_ms() - days * DAY_MS
-    sids = [sid for sid, m in marks.items() if m.get("g") or (days and m.get("u", 0) > cutoff)]
+def _session_rows(table, account_id, device, project, sids, projection, names):
     rows = []
     client = table.meta.client
     for start in range(0, len(sids), 100):
         keys = [{"accountId": account_id, "sk": f"SESS#{device}#{project}#{sid}"} for sid in sids[start:start + 100]]
-        request = {table.name: {
-            "Keys": keys,
-            "ProjectionExpression": bridge_read.LEGACY_SESSION_LIST_PROJECTION,
-            "ExpressionAttributeNames": bridge_read.LEGACY_SESSION_LIST_ATTRIBUTE_NAMES,
-        }}
+        request = {table.name: {"Keys": keys, "ProjectionExpression": projection}}
+        if names:
+            request[table.name]["ExpressionAttributeNames"] = names
         for attempt in range(5):
             if attempt:
                 time.sleep(0.05 * 2 ** attempt)
@@ -182,18 +247,33 @@ def _pinned_rows(table, account_id, device, project, marks, days):
             if not request:
                 break
         if request:
-            print(f"[session-org] pinned rows incomplete for {device}/{project}")
+            print(f"[session-org] session rows incomplete for {device}/{project}")
+    return rows
+
+
+def _pinned_rows(table, account_id, device, project, marks, days):
+    """List rows for grouped and recently unarchived sessions, so they show regardless of paging."""
+    cutoff = _now_ms() - days * DAY_MS
+    sids = [sid for sid, m in marks.items() if m.get("g") or (days and m.get("u", 0) > cutoff)]
+    rows = _session_rows(table, account_id, device, project, sids,
+                         bridge_read.LEGACY_SESSION_LIST_PROJECTION, bridge_read.LEGACY_SESSION_LIST_ATTRIBUTE_NAMES)
     return [bridge_read.session_list_entry(row) for row in rows if not row.get("parentSessionId")]
 
 
+def _last_active(table, account_id, device, project, sids):
+    rows = _session_rows(table, account_id, device, project, sids, "sessionId, lastActive", None)
+    return {row.get("sessionId", ""): _ms(row.get("lastActive")) for row in rows}
+
+
 def _payload(table, account_id, device, project, org):
-    days = read_auto_archive_days(table, account_id)
+    prefs = read_prefs(table, account_id)
     return {
         "groups": org["groups"],
         "marks": org["marks"],
         "rev": org["rev"],
-        "autoArchiveDays": days,
-        "pinnedSessions": _pinned_rows(table, account_id, device, project, org["marks"], days),
+        "autoArchiveDays": prefs["autoArchiveDays"],
+        "unreadSince": prefs["unreadSince"],
+        "pinnedSessions": _pinned_rows(table, account_id, device, project, org["marks"], prefs["autoArchiveDays"]),
         "now": _now_ms(),
     }
 
@@ -213,6 +293,8 @@ class SessionOrgRequest(BaseModel):
     sessionIds: List[str] = []
     groupId: str = ""
     name: str = ""
+    color: str = ""
+    offset: int = 0
 
 
 def _write(table, account_id, device, project, mutate):
@@ -221,6 +303,8 @@ def _write(table, account_id, device, project, mutate):
         current = _read_org(table, account_id, device, project)
         updated, created = mutate(current)
         rev = current["rev"]
+        if updated["groups"] == current["groups"] and updated["marks"] == current["marks"]:
+            return current, created
         item = {
             "accountId": account_id, "sk": org_sk(device, project), "entityType": "session-org",
             "deviceName": device, "projectHash": project,
@@ -241,11 +325,17 @@ def _write(table, account_id, device, project, mutate):
     raise HTTPException(status_code=409, detail="Busy, retry")
 
 
-def write_org(table, account_id, device, project, op, session_ids=(), group_id="", name=""):
+def write_org(table, account_id, device, project, op, session_ids=(), group_id="", name="", color="", offset=0):
     if op not in OPS:
         raise HTTPException(status_code=400, detail="Unknown operation")
+    last_active = None
+    if op == "seen":
+        if len(session_ids) > MAX_SEEN_IDS:
+            raise HTTPException(status_code=400, detail="Too many sessions")
+        last_active = _last_active(table, account_id, device, project, list(dict.fromkeys(session_ids)))
     return _write(table, account_id, device, project,
-                  lambda org: apply_op(org, op, session_ids, group_id, name))
+                  lambda org: apply_op(org, op, session_ids, group_id, name,
+                                       color=color, offset=offset, last_active=last_active))
 
 
 def forget_sessions(table, account_id, device, session_ids_by_project):
@@ -268,7 +358,7 @@ async def post_session_org(req: SessionOrgRequest, request: Request):
     table, _ = bridge_read._tables()
     account_id = bridge_read._account_id(request)
     org, created = write_org(table, account_id, req.device, req.project, req.op,
-                             req.sessionIds, req.groupId, req.name)
+                             req.sessionIds, req.groupId, req.name, req.color, req.offset)
     payload = _payload(table, account_id, req.device, req.project, org)
     if created:
         payload["createdGroupId"] = created
@@ -285,8 +375,11 @@ async def post_session_org_settings(req: SessionOrgSettings, request: Request):
         raise HTTPException(status_code=400, detail="Invalid autoArchiveDays")
     table, _ = bridge_read._tables()
     account_id = bridge_read._account_id(request)
-    table.put_item(Item={"accountId": account_id, "sk": PREF_SK, "entityType": "preference",
-                         "autoArchiveDays": req.autoArchiveDays, "updatedAt": _now_ms()})
+    table.update_item(
+        Key={"accountId": account_id, "sk": PREF_SK},
+        UpdateExpression="SET autoArchiveDays = :days, updatedAt = :now, entityType = :type",
+        ExpressionAttributeValues={":days": req.autoArchiveDays, ":now": _now_ms(), ":type": "preference"},
+    )
     return {"autoArchiveDays": req.autoArchiveDays}
 
 
@@ -296,8 +389,8 @@ async def get_session_org_settings(request: Request):
     return {"autoArchiveDays": read_auto_archive_days(table, bridge_read._account_id(request))}
 
 
-def archived_session_keys(table, account_id):
-    """{(device, project, sid): mark} for every explicit archive mark of the account."""
+def session_marks(table, account_id):
+    """{(device, project, sid): mark} for every mark of the account."""
     items = bridge_read._query_all(
         table,
         KeyConditionExpression=Key("accountId").eq(account_id) & Key("sk").begins_with("ORG#"),
@@ -306,9 +399,18 @@ def archived_session_keys(table, account_id):
     result = {}
     for item in _plain(items):
         for sid, mark in (item.get("marks") or {}).items():
-            if mark.get("a"):
-                result[(item.get("deviceName", ""), item.get("projectHash", ""), sid)] = mark
+            result[(item.get("deviceName", ""), item.get("projectHash", ""), sid)] = mark
     return result
+
+
+def mark_unread(sessions, marks_by_key, unread_since):
+    """Set unread on finished home rows; they carry no status when it is always completed."""
+    now_ms = _now_ms()
+    for s in sessions:
+        mark = marks_by_key.get((s.get("deviceName", ""), s.get("projectHash", ""), s.get("sessionId", "")))
+        if is_unread(mark, _ms(s.get("lastActive")), s.get("status", "completed"), unread_since, now_ms):
+            s["unread"] = True
+    return sessions
 
 
 def hide_archived(sessions, marks_by_key):

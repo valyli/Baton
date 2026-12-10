@@ -84,6 +84,8 @@ test('Session list shows groups and a collapsed Archived section, and select mod
     throw new Error(`Unexpected request: ${pathname}`);
   }
   async function apiPost(pathname, body) {
+    // Unread marks are covered in session-org-extras-app.test.mjs.
+    if (body.op === 'seen') return org;
     posts.push({ pathname, body });
     const marks = { ...org.marks };
     if (body.op === 'archive') body.sessionIds.forEach(function (id) { marks[id] = { ...marks[id], a: now }; });

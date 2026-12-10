@@ -40,6 +40,18 @@ class FakeTable:
     def delete_item(self, Key):
         self.items.pop((Key["accountId"], Key["sk"]), None)
 
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeValues, ReturnValues=None):
+        """Only the SET forms session_org uses: `a = :v` and `a = if_not_exists(a, :v)`."""
+        item = self.items.setdefault((Key["accountId"], Key["sk"]), {"accountId": Key["accountId"], "sk": Key["sk"]})
+        for part in re.split(r",\s*(?![^()]*\))", UpdateExpression.removeprefix("SET ")):
+            name, value = (x.strip() for x in part.split("=", 1))
+            keep = re.fullmatch(r"if_not_exists\((\w+), (:\w+)\)", value)
+            if keep:
+                item.setdefault(name, ExpressionAttributeValues[keep.group(2)])
+            else:
+                item[name] = ExpressionAttributeValues[value]
+        return {"Attributes": dict(item)}
+
     def query(self, KeyConditionExpression, **kwargs):
         account, prefix = _key_values(KeyConditionExpression)
         rows = [dict(v) for (a, sk), v in sorted(self.items.items()) if a == account and sk.startswith(prefix)]
@@ -94,7 +106,7 @@ def post(op, **body):
 
 def test_apply_op_groups_archive_and_prunes_empty_marks():
     org, gid = session_org.apply_op({}, "create_group", ["a", "b", "a"], name="  Fixes ", now_ms=10)
-    assert org["groups"] == [{"id": gid, "name": "Fixes"}]
+    assert org["groups"] == [{"id": gid, "name": "Fixes", "color": "blue"}]
     assert org["marks"] == {"a": {"g": gid}, "b": {"g": gid}}
     org, _ = session_org.apply_op(org, "archive", ["a", "c"], now_ms=20)
     assert org["marks"]["a"] == {"g": gid, "a": 20}
@@ -109,6 +121,9 @@ def test_apply_op_groups_archive_and_prunes_empty_marks():
 
 @pytest.mark.parametrize("op,kwargs", [
     ("move", {"group_id": "missing"}),
+    ("set_color", {"group_id": "missing", "color": "blue"}),
+    ("move_group", {"group_id": "missing", "offset": 1}),
+    ("seen", {"session_ids": [str(i) for i in range(21)]}),
     ("rename_group", {"group_id": "missing", "name": "x"}),
     ("create_group", {"name": ""}),
     ("create_group", {"name": "x" * 61}),
@@ -137,6 +152,99 @@ def test_apply_op_drops_unarchive_marks_once_they_no_longer_matter():
     assert sorted(org["marks"]) == ["fresh", "grouped", "s1"]
 
 
+def test_new_groups_take_unused_colors_then_cycle():
+    org = {"groups": [], "marks": {}}
+    for i in range(9):
+        org, _ = session_org.apply_op(org, "create_group", name=f"g{i}")
+    colors = [g["color"] for g in org["groups"]]
+    assert colors[:7] == list(session_org.GROUP_COLORS)
+    assert colors[7:] == ["blue", "green"]
+    org, _ = session_org.apply_op(org, "delete_group", group_id=org["groups"][3]["id"])
+    org, _ = session_org.apply_op(org, "create_group", name="again")
+    assert org["groups"][-1]["color"] == "pink"
+
+
+def test_set_color_validates_and_old_groups_get_a_stable_color():
+    org = {"groups": [{"id": "abc", "name": "Old"}], "marks": {}}
+    assert session_org.default_color("abc") == session_org.GROUP_COLORS[(97 + 98 + 99) % 7]
+    with pytest.raises(HTTPException):
+        session_org.apply_op(org, "set_color", group_id="abc", color="orange")
+    moved, _ = session_org.apply_op(org, "ungroup", ["x"])
+    assert moved["groups"] == [{"id": "abc", "name": "Old", "color": session_org.default_color("abc")}]
+    painted, _ = session_org.apply_op(org, "set_color", group_id="abc", color="red")
+    assert painted["groups"][0]["color"] == "red"
+
+
+def test_move_group_shifts_one_place_and_stops_at_the_ends():
+    org = {"groups": [{"id": x, "name": x, "color": "blue"} for x in "abc"], "marks": {}}
+    order = lambda o: "".join(g["id"] for g in o["groups"])
+    org, _ = session_org.apply_op(org, "move_group", group_id="c", offset=-1)
+    assert order(org) == "acb"
+    org, _ = session_org.apply_op(org, "move_group", group_id="a", offset=-1)
+    assert order(org) == "acb"
+    org, _ = session_org.apply_op(org, "move_group", group_id="a", offset=1)
+    assert order(org) == "cab"
+
+
+def test_seen_records_the_later_of_now_and_bridge_activity():
+    now = 100 * session_org.DAY_MS
+    org, _ = session_org.apply_op({}, "seen", ["a", "b", "c"], now_ms=now,
+                                  last_active={"a": now - 5, "b": now + 7, "c": now + session_org.DAY_MS})
+    assert org["marks"] == {"a": {"r": now}, "b": {"r": now + 7}, "c": {"r": now + session_org.MAX_SEEN_AHEAD_MS}}
+    again, _ = session_org.apply_op(org, "seen", ["b"], now_ms=now - 1)
+    assert again["marks"]["b"] == {"r": now + 7}
+
+
+def test_seen_marks_expire_with_the_unread_window():
+    now = 100 * session_org.DAY_MS
+    org = {"groups": [], "marks": {
+        "old": {"r": now - session_org.UNREAD_WINDOW_MS - 1},
+        "old-grouped": {"g": "g1", "r": 1},
+        "old-unarchive": {"u": now - session_org.UNARCHIVE_TTL_MS - 1, "r": now},
+        "fresh": {"r": now - 1},
+    }}
+    org, _ = session_org.apply_op(org, "archive", ["s1"], now_ms=now)
+    assert org["marks"] == {"old-grouped": {"g": "g1"}, "old-unarchive": {"r": now},
+                            "fresh": {"r": now - 1}, "s1": {"a": now}}
+
+
+def test_unread_rule():
+    now = 100 * session_org.DAY_MS
+    since = now - session_org.DAY_MS
+    unread = lambda mark, last, status="completed": session_org.is_unread(mark, last, status, since, now)
+    assert unread({}, now - 60_000)
+    assert not unread({}, since - 1)
+    assert not unread({"r": now - 30_000}, now - 60_000)
+    assert not unread({"r": now - 60_000}, now - 60_000 + session_org.UNREAD_GRACE_MS)
+    assert unread({"r": now - 60_000}, now - 60_000 + session_org.UNREAD_GRACE_MS + 1)
+    assert not unread({}, now - 60_000, "running")
+    assert not unread({}, now - 60_000, "needs_input")
+    assert not unread({"a": now - 30_000}, now - 60_000)
+    assert not session_org.is_unread({}, now - session_org.UNREAD_WINDOW_MS - 1, "completed", 0, now)
+
+
+def test_unread_since_is_fixed_on_first_read_and_kept_by_settings(table, monkeypatch):
+    monkeypatch.setattr(session_org, "_now_ms", lambda: 5_000)
+    first = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
+    assert first["unreadSince"] == 5_000
+    monkeypatch.setattr(session_org, "_now_ms", lambda: 9_000)
+    asyncio.run(session_org.post_session_org_settings(session_org.SessionOrgSettings(autoArchiveDays=2), None))
+    later = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
+    assert later["unreadSince"] == 5_000 and later["autoArchiveDays"] == 2
+
+
+def test_seen_route_reads_bridge_activity_and_skips_unchanged_writes(table, monkeypatch):
+    now = session_org._now_ms()
+    table.items[("acct", "SESS#Mac#p1#s1")]["lastActive"] = "2999-01-01T00:00:00+00:00"
+    seen = post("seen", sessionIds=["s1", "s2"])
+    assert now <= seen["marks"]["s2"]["r"] <= session_org._now_ms()
+    assert seen["marks"]["s1"]["r"] <= session_org._now_ms() + session_org.MAX_SEEN_AHEAD_MS
+    rev = table.items[("acct", "ORG#Mac#p1")]["rev"]
+    monkeypatch.setattr(session_org, "_now_ms", lambda: now - 1)
+    post("seen", sessionIds=["s1"])
+    assert table.items[("acct", "ORG#Mac#p1")]["rev"] == rev
+
+
 def test_apply_op_limits_group_count():
     org = {"groups": [{"id": str(i), "name": str(i)} for i in range(session_org.MAX_GROUPS)], "marks": {}}
     with pytest.raises(HTTPException):
@@ -156,7 +264,7 @@ def test_explicit_archive_ends_when_session_is_active_again():
 def test_routes_store_org_beside_session_rows(table):
     created = post("create_group", name="Release", sessionIds=["s1", "s2"])
     gid = created["createdGroupId"]
-    assert created["groups"] == [{"id": gid, "name": "Release"}]
+    assert created["groups"] == [{"id": gid, "name": "Release", "color": "blue"}]
     assert sorted(s["sessionId"] for s in created["pinnedSessions"]) == ["s1", "s2"]
     assert created["autoArchiveDays"] == 14
     archived = post("archive", sessionIds=["s3"])
@@ -226,13 +334,13 @@ def test_settings_accept_only_plugin_choices(table):
         asyncio.run(session_org.post_session_org_settings(session_org.SessionOrgSettings(autoArchiveDays=3), None))
 
 
-def test_archived_session_keys_cover_all_projects(table):
+def test_session_marks_cover_all_projects(table):
     post("archive", sessionIds=["s1"])
     req = session_org.SessionOrgRequest(device="Mac", project="p2", op="archive", sessionIds=["x1"])
     asyncio.run(session_org.post_session_org(req, None))
     post("create_group", name="G", sessionIds=["s2"])
-    keys = session_org.archived_session_keys(table, "acct")
-    assert set(keys) == {("Mac", "p1", "s1"), ("Mac", "p2", "x1")}
+    keys = session_org.session_marks(table, "acct")
+    assert set(keys) == {("Mac", "p1", "s1"), ("Mac", "p1", "s2"), ("Mac", "p2", "x1")}
 
 
 def test_deleting_sessions_and_projects_removes_their_marks(table, monkeypatch):

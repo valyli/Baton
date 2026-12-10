@@ -51,12 +51,12 @@ class HomeTable:
 
 @pytest.fixture
 def home(monkeypatch):
-    def load(active=(), done=(), online=None, all_projects=False, archived=None):
+    def load(active=(), done=(), online=None, all_projects=False, archived=None, unread_since=None):
         table = HomeTable(list(active), list(done))
         monkeypatch.setattr(bridge_read, "_tables", lambda: (table, None))
         monkeypatch.setattr(bridge_read, "_account_id", lambda request: "account")
         monkeypatch.setattr(bridge_read, "_online_bridge_devices", lambda account: online)
-        monkeypatch.setattr(bridge_read, "_archive_marks", lambda table, account: archived or {})
+        monkeypatch.setattr(bridge_read, "_org_marks", lambda table, account: (archived or {}, unread_since))
         response = asyncio.run(bridge_read.get_active_sessions(None, allProjects=all_projects))
         assert len(table.calls) == 2
         return response
@@ -250,3 +250,28 @@ def test_archived_sessions_leave_home_until_active_again(home):
     assert [s["sessionId"] for s in result["recentSessions"]] == ["touched-after", "kept"]
     rows = result["recentProjects"][0]["sessions"]
     assert [s["sessionId"] for s in rows] == ["resumed", "touched-after", "kept"]
+
+
+def test_finished_sessions_active_since_last_seen_are_unread(home):
+    def ms(minutes):
+        return int((NOW - timedelta(minutes=minutes)).timestamp() * 1000)
+    active = [session("running", minutes=0, status="running")]
+    done = [
+        session("new", minutes=1),
+        session("seen", minutes=3),
+        session("seen-then-active", minutes=2),
+        session("before-upgrade", minutes=40),
+        session("archived", minutes=4),
+    ]
+    marks = {
+        ("Mac", "project", "seen"): {"r": ms(2)},
+        ("Mac", "project", "seen-then-active"): {"r": ms(10)},
+        ("Mac", "project", "archived"): {"a": ms(1)},
+    }
+    result = home(active, done, archived=marks, unread_since=ms(30))
+    unread = {s["sessionId"] for s in result["recentSessions"] if s.get("unread")}
+    assert unread == {"new", "seen-then-active"}
+    rows = {s["sessionId"]: s for s in result["recentProjects"][0]["sessions"]}
+    assert rows["new"]["unread"] is True and "unread" not in rows["running"]
+    # Without unreadSince (lookup failed) nothing is marked.
+    assert not any(s.get("unread") for s in home(done=done)["recentSessions"])

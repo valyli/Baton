@@ -1020,6 +1020,7 @@ function dispatchWsMessage(msg) {
         rekeyComposerDraft(msg.sessionId);
         state.wsRequestId = null;
         adoptNewSession(msg.sessionId);
+        window.applyNewSessionGroup?.(msg.sessionId);
         var loading = loadLatestMessages(msg.sessionId, { preserveLive: true });
         drainPreAdoptionTurnEvents(msg.sessionId, msg.turnId);
         loading.then(function () {

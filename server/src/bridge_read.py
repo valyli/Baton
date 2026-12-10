@@ -337,12 +337,18 @@ def _recent_projects(active_sessions, completed_sessions):
     return list(projects.values())
 
 
-def _archive_marks(sessions_table, account_id):
+def _org_marks(sessions_table, account_id):
+    """(marks by session key, unreadSince); neither may fail the home page."""
     try:
-        return session_org.archived_session_keys(sessions_table, account_id)
+        marks = session_org.session_marks(sessions_table, account_id)
     except Exception as error:
-        print(f"[active-sessions] archive marks unavailable: {error}")
-        return {}
+        print(f"[active-sessions] org marks unavailable: {error}")
+        return {}, None
+    try:
+        return marks, session_org.read_prefs(sessions_table, account_id)["unreadSince"]
+    except Exception as error:
+        print(f"[active-sessions] unreadSince unavailable: {error}")
+        return marks, None
 
 
 @read_router.get("/active-sessions")
@@ -355,7 +361,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
     import asyncio
 
     loop = asyncio.get_running_loop()
-    active_items, done_items, online_devices, archive_marks = await asyncio.gather(
+    active_items, done_items, online_devices, (org_marks, unread_since) = await asyncio.gather(
         loop.run_in_executor(None, lambda: _query_all(sessions_table, IndexName="accountId-activeStatus-index",
             KeyConditionExpression=Key("accountId").eq(account_id) & Key("activeStatus").between("needs_input", "running"),
             ProjectionExpression=ACTIVE_HOME_PROJECTION,
@@ -366,7 +372,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
             ProjectionExpression=ACTIVE_HOME_PROJECTION,
             ExpressionAttributeNames=ACTIVE_HOME_ATTRIBUTE_NAMES).get("Items", [])),
         loop.run_in_executor(None, lambda: _online_bridge_devices(account_id)),
-        loop.run_in_executor(None, lambda: _archive_marks(sessions_table, account_id)),
+        loop.run_in_executor(None, lambda: _org_marks(sessions_table, account_id)),
     )
 
     def _to_session(item, include_status):
@@ -408,9 +414,12 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
         for item in done_items
         if not item.get("parentSessionId")
     ]
-    sessions = session_org.hide_archived(sessions, archive_marks)
-    recent_sessions = session_org.hide_archived(recent_sessions, archive_marks)[:20]
-    completed_sessions = session_org.hide_archived(completed_sessions, archive_marks)
+    sessions = session_org.hide_archived(sessions, org_marks)
+    recent_sessions = session_org.hide_archived(recent_sessions, org_marks)[:20]
+    completed_sessions = session_org.hide_archived(completed_sessions, org_marks)
+    if unread_since:
+        session_org.mark_unread(recent_sessions, org_marks, unread_since)
+        session_org.mark_unread(completed_sessions, org_marks, unread_since)
     projects = _recent_projects(sessions, completed_sessions)
     return {
         "sessions": sessions,

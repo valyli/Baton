@@ -59,6 +59,8 @@ test('the session page shows its group and can move, ungroup, create a group and
     throw new Error(`Unexpected request: ${pathname}`);
   }
   async function apiPost(pathname, body) {
+    // Unread marks are covered in session-org-extras-app.test.mjs.
+    if (body.op === 'seen') return org;
     posts.push(body);
     if (failNext) { const error = failNext; failNext = null; throw error; }
     const marks = { ...org.marks };

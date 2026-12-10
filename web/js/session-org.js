@@ -2,6 +2,10 @@
 // (see server/src/session_org.py); this module caches it and decides where each Session shows.
 const DAY_MS = 86400000;
 const REACTIVATE_GRACE_MS = 60000;
+// Same rules as server/src/session_org.py is_unread.
+const UNREAD_WINDOW_MS = 14 * DAY_MS;
+const UNREAD_GRACE_MS = 3000;
+export const GROUP_COLORS = ['blue', 'green', 'purple', 'pink', 'cyan', 'red', 'gray'];
 const STORE_PREFIX = 'apeek_session_org:';
 const OPEN_PREFIX = 'apeek_session_org_open:';
 export const AUTO_ARCHIVE_CHOICES = [0, 1, 2, 7, 14];
@@ -22,6 +26,7 @@ function normalize(payload, previous) {
     autoArchiveDays: AUTO_ARCHIVE_CHOICES.includes(payload.autoArchiveDays)
       ? payload.autoArchiveDays
       : (previous ? previous.autoArchiveDays : DEFAULT_AUTO_ARCHIVE_DAYS),
+    unreadSince: Number(payload.unreadSince) || (previous ? previous.unreadSince : 0),
     pinnedSessions: Array.isArray(payload.pinnedSessions) ? payload.pinnedSessions.filter(s => s && s.sessionId) : [],
     rev: Number(payload.rev) || 0,
     // Cached copies carry the skew measured when they arrived; payload.now is stale by then.
@@ -65,6 +70,39 @@ export async function updateSessionOrg(device, project, op, extra) {
   const org = remember(device, project, payload, Infinity);
   writtenAt.set(orgKey(device, project), ++writeCount);
   return org;
+}
+
+// Unread dots: record the view locally first, so the dot goes before the write returns.
+export function markSessionSeen(device, project, sessionId, lastActive) {
+  const org = peekSessionOrg(device, project);
+  if (org && org.unreadSince) {
+    const mark = org.marks[sessionId] || (org.marks[sessionId] = {});
+    mark.r = Math.max(mark.r || 0, orgNow(org), Date.parse(lastActive) || 0);
+  }
+  return updateSessionOrg(device, project, 'seen', { sessionIds: [sessionId] });
+}
+
+export function isUnread(org, session, now) {
+  if (!org || !org.unreadSince || isActiveStatus(session.status)) return false;
+  const last = Date.parse(session.lastActive) || 0;
+  if (!last || now - last > UNREAD_WINDOW_MS) return false;
+  const mark = org.marks[session.sessionId] || {};
+  return last > Math.max(mark.r || 0, org.unreadSince) + UNREAD_GRACE_MS;
+}
+
+// Home rows come from the server; this hides a dot for a view whose write has not landed yet.
+export function seenLocally(device, project, sessionId, lastActive) {
+  const org = peekSessionOrg(device, project);
+  const seen = org && org.marks[sessionId] && org.marks[sessionId].r;
+  return !!seen && (Date.parse(lastActive) || 0) <= seen + UNREAD_GRACE_MS;
+}
+
+// Mirrors server default_color for groups saved before colours existed.
+export function groupColor(group) {
+  if (group && GROUP_COLORS.includes(group.color)) return group.color;
+  let sum = 0;
+  for (const ch of String(group ? group.id : '')) sum += ch.charCodeAt(0);
+  return GROUP_COLORS[sum % GROUP_COLORS.length];
 }
 
 export function orgNow(org) {
@@ -112,7 +150,7 @@ export function mergedSessions(org, sessions) {
 }
 
 export function sessionSections(org, sessions, now) {
-  const groups = (org ? org.groups : []).map(g => ({ id: g.id, name: g.name, sessions: [] }));
+  const groups = (org ? org.groups : []).map(g => ({ id: g.id, name: g.name, color: groupColor(g), sessions: [] }));
   const byGroup = new Map(groups.map(g => [g.id, g]));
   const ungrouped = [];
   const archived = [];
@@ -123,6 +161,16 @@ export function sessionSections(org, sessions, now) {
     else ungrouped.push(s);
   }
   return { groups, ungrouped, archived };
+}
+
+// Session page ∧ / ∨: the rows the list shows, top to bottom; Archived and collapsed sections are skipped.
+export function navigableSessions(org, sessions, now, isOpen) {
+  const sections = org ? sessionSections(org, sessions, now) : null;
+  if (!sections || (!sections.groups.length && !sections.archived.length)) return sessions;
+  const rows = [];
+  for (const g of sections.groups) if (isOpen('g:' + g.id)) rows.push(...g.sessions);
+  if (!sections.groups.length || isOpen('ungrouped')) rows.push(...sections.ungrouped);
+  return rows;
 }
 
 // Pages are newest first, so once the last loaded Session is past the auto-archive age every

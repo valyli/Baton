@@ -2,6 +2,7 @@ import { showCenteredModal, hideCenteredModal } from './modal-viewport.js';
 import { setButtonLoading } from './loading.js';
 
 const MAX_GROUP_NAME = 60;
+const COLOR_NAMES = { blue: 'Blue', green: 'Green', purple: 'Purple', pink: 'Pink', cyan: 'Cyan', red: 'Red', gray: 'Gray' };
 
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -11,7 +12,12 @@ function validName(name) {
   return name && name.length <= MAX_GROUP_NAME && !/[\x00-\x1f\x7f]/.test(name);
 }
 
-// One modal at a time; `run(button, action)` shows progress and keeps the modal open on failure.
+function groupDot(color) {
+  return '<span class="group-dot" data-group-color="' + escapeHtml(color || '') + '" aria-hidden="true"></span>';
+}
+
+// One modal at a time; `run(button, label, action)` shows progress and keeps the modal open on failure.
+// With `after`, success also keeps it open and `after()` refreshes the controls.
 function openModal(id, title, bodyHtml, mount) {
   if (document.getElementById(id)) return;
   const previousFocus = document.activeElement;
@@ -31,7 +37,7 @@ function openModal(id, title, bodyHtml, mount) {
     overlay.remove();
     if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   };
-  const run = async (button, label, action) => {
+  const run = async (button, label, action, after) => {
     if (busy) return;
     busy = true;
     error.textContent = '';
@@ -41,7 +47,10 @@ function openModal(id, title, bodyHtml, mount) {
     try {
       await action();
       busy = false;
-      close();
+      if (!after) { close(); return; }
+      setButtonLoading(button);
+      controls.forEach(c => { c.disabled = c.dataset.wasDisabled === '1'; });
+      after();
     } catch (failure) {
       busy = false;
       error.textContent = failure.message || 'Something went wrong. Try again.';
@@ -69,16 +78,19 @@ function bindNameInput(overlay, inputSelector, buttonSelector) {
 }
 
 // Move Sessions into an existing group, a new one, or out of their group.
-// The session page passes `title` and the Session's `currentGroupId`.
-export function openGroupPicker({ count, title, currentGroupId, groups, anyGrouped, onMove, onCreate, onUngroup }) {
-  const groupButtons = groups.map(g => {
-    const current = g.id === currentGroupId;
-    return '<button type="button" class="org-pick' + (current ? ' current' : '') + '" data-group="' + escapeHtml(g.id) + '"'
+// The session page passes `title` and the Session's `currentGroupId`; the new-Session page
+// passes `noGroup` for a "No group" choice (current while currentGroupId is '') and `currentLabel`.
+export function openGroupPicker({ count, title, currentGroupId, currentLabel, groups, anyGrouped, noGroup, onMove, onCreate, onUngroup }) {
+  const pick = (id, name, color) => {
+    const current = id === currentGroupId;
+    return '<button type="button" class="org-pick' + (current ? ' current' : '') + '" data-group="' + escapeHtml(id) + '"'
       + (current ? ' disabled aria-current="true"' : '') + '>'
-      + '<span class="org-pick-name">' + escapeHtml(g.name) + '</span>'
-      + (current ? '<span class="org-pick-current">✓ Current</span>' : '') + '</button>';
-  }).join('');
-  const body = (groups.length ? '<div class="org-pick-list">' + groupButtons + '</div>' : '')
+      + (id ? groupDot(color) : '')
+      + '<span class="org-pick-name">' + escapeHtml(name) + '</span>'
+      + (current ? '<span class="org-pick-current">✓ ' + escapeHtml(currentLabel || 'Current') + '</span>' : '') + '</button>';
+  };
+  const groupButtons = (noGroup ? pick('', 'No group') : '') + groups.map(g => pick(g.id, g.name, g.color)).join('');
+  const body = (groupButtons ? '<div class="org-pick-list">' + groupButtons + '</div>' : '')
     + '<form class="org-new-group"><input class="modal-input" type="text" maxlength="' + MAX_GROUP_NAME + '"'
     + ' autocomplete="off" placeholder="New group name" aria-label="New group name">'
     + '<button type="submit" class="modal-btn confirm">Create</button></form>'
@@ -86,7 +98,8 @@ export function openGroupPicker({ count, title, currentGroupId, groups, anyGroup
   const heading = title || 'Move ' + count + ' session' + (count === 1 ? '' : 's') + ' to group';
   openModal('sessionGroupPicker', heading, body, (overlay, run) => {
     overlay.querySelectorAll('.org-pick').forEach(button => {
-      button.addEventListener('click', () => run(button, 'Moving', () => onMove(button.dataset.group)));
+      button.addEventListener('click', () => run(button, 'Moving', () =>
+        button.dataset.group ? onMove(button.dataset.group) : onUngroup()));
     });
     const input = bindNameInput(overlay, '.org-new-group input', '.org-new-group .confirm');
     overlay.querySelector('.org-new-group').addEventListener('submit', event => {
@@ -100,11 +113,21 @@ export function openGroupPicker({ count, title, currentGroupId, groups, anyGroup
   });
 }
 
-// Rename or delete a group; deleting keeps its Sessions in the main list.
-export function openGroupMenu({ group, count, onRename, onDelete }) {
+// Rename, recolour, reorder or delete a group; deleting keeps its Sessions in the main list.
+// Colour and order changes keep the menu open; `position()` returns the group's current
+// { color, index, total } after each one.
+export function openGroupMenu({ group, count, position, onRename, onDelete, onColor, onMove }) {
+  const colors = Object.keys(COLOR_NAMES).map(c => '<button type="button" class="org-color" data-color="' + c + '"'
+    + ' data-group-color="' + c + '" aria-label="' + COLOR_NAMES[c] + '" title="' + COLOR_NAMES[c] + '"></button>').join('');
   const body = '<form class="org-rename"><input class="modal-input" type="text" maxlength="' + MAX_GROUP_NAME + '"'
     + ' autocomplete="off" aria-label="Group name" value="' + escapeHtml(group.name) + '">'
     + '<button type="submit" class="modal-btn confirm">Rename</button></form>'
+    + '<div class="org-menu-row"><span class="org-menu-label" id="orgColorLabel">Color</span>'
+    + '<div class="org-colors" role="group" aria-labelledby="orgColorLabel">' + colors + '</div></div>'
+    + '<div class="org-menu-row"><span class="org-menu-label" id="orgOrderLabel">Order</span>'
+    + '<div class="org-order" role="group" aria-labelledby="orgOrderLabel">'
+    + '<button type="button" class="modal-btn cancel org-move" data-offset="-1">↑ Move up</button>'
+    + '<button type="button" class="modal-btn cancel org-move" data-offset="1">↓ Move down</button></div></div>'
     + '<p class="org-delete-hint">Deleting the group keeps its ' + count + ' session' + (count === 1 ? '' : 's')
     + '; they move back to the main list.</p>'
     + '<button type="button" class="modal-btn confirm danger org-delete">Delete group</button>';
@@ -118,5 +141,24 @@ export function openGroupMenu({ group, count, onRename, onDelete }) {
     });
     const del = overlay.querySelector('.org-delete');
     del.addEventListener('click', () => run(del, 'Deleting', onDelete));
+    const sync = () => {
+      const at = position();
+      if (!at) return;
+      overlay.querySelectorAll('.org-color').forEach(b => {
+        const on = b.dataset.color === at.color;
+        b.setAttribute('aria-pressed', String(on));
+        b.disabled = on;
+      });
+      overlay.querySelectorAll('.org-move').forEach(b => {
+        b.disabled = b.dataset.offset === '-1' ? at.index <= 0 : at.index >= at.total - 1;
+      });
+    };
+    overlay.querySelectorAll('.org-color').forEach(b => {
+      b.addEventListener('click', () => run(b, '', () => onColor(b.dataset.color), sync));
+    });
+    overlay.querySelectorAll('.org-move').forEach(b => {
+      b.addEventListener('click', () => run(b, 'Moving', () => onMove(Number(b.dataset.offset)), sync));
+    });
+    sync();
   });
 }

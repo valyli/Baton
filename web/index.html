@@ -417,10 +417,15 @@
         var statusClass = s.status === 'running' ? 'running' : s.status === 'needs_input' ? 'idle' : 'stopped';
         var elapsed = timeAgo(s.lastActive);
         var compactElapsed = elapsed === 'just now' ? 'now' : elapsed.replace(' ago', '');
-        return '<a class="recent-session" href="' + esc(projectHref + '/' + encodeURIComponent(s.sessionId)) + '" data-nav="active"' + projectData
+        // Server marks finished Sessions not opened since; a view whose write is still in flight hides it.
+        var unread = s.unread && !(window.sessionSeenLocally
+          && window.sessionSeenLocally(project.deviceName, project.projectHash, s.sessionId, s.lastActive));
+        return '<a class="recent-session' + (unread ? ' unread' : '') + '" href="' + esc(projectHref + '/' + encodeURIComponent(s.sessionId)) + '" data-nav="active"' + projectData
           + ' data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-isagent="' + (s.isAgent ? 'true' : '') + '"'
           + ' title="' + esc(title + detail) + '">'
-          + '<span class="recent-session-title">' + esc(title) + '</span>'
+          + '<span class="recent-session-title">'
+          + (unread ? '<i class="unread-dot" role="img" aria-label="Unread" title="Finished — not opened yet"></i>' : '')
+          + esc(title) + '</span>'
           + '<span class="session-badges"><span class="badge recent-session-status ' + statusClass + '">' + label + '</span>'
           + runtimeIcon(s) + '</span><time class="recent-session-time" datetime="' + esc(s.lastActive) + '" aria-label="' + esc(elapsed) + '">'
           + '<span class="recent-session-time-full">' + elapsed + '</span>'

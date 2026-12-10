@@ -61,3 +61,75 @@ html.native-mobile .org-toggle { min-height: 44px; font-size: 13px; }
   html #top-right.select-actions .text-btn.org-action,
   html.native-mobile #top-right.select-actions .text-btn.org-action { padding: 0 8px; }
 }
+
+/* Group colours: markup carries data-group-color, CSS maps it to the theme palette. */
+[data-group-color="blue"] { --group-color: var(--group-blue); }
+[data-group-color="green"] { --group-color: var(--group-green); }
+[data-group-color="purple"] { --group-color: var(--group-purple); }
+[data-group-color="pink"] { --group-color: var(--group-pink); }
+[data-group-color="cyan"] { --group-color: var(--group-cyan); }
+[data-group-color="red"] { --group-color: var(--group-red); }
+[data-group-color="gray"] { --group-color: var(--group-gray); }
+.group-dot {
+  display: inline-block; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--group-color, var(--text-secondary));
+}
+.list .session-item[data-group-color] { box-shadow: inset 3px 0 0 var(--group-color); }
+.session-org-modal .org-pick .group-dot { margin-right: 10px; }
+.session-meta-button.has-group[data-group-color] { border-color: var(--group-color); }
+.session-meta-button.has-group[data-group-color] svg { color: var(--group-color); }
+
+/* Finished and not opened since (session-org.js isUnread). */
+.unread-dot {
+  display: inline-block; flex: 0 0 auto; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%;
+  background: var(--unread); vertical-align: middle; position: relative; top: -1px;
+}
+.session-item.unread .title,
+.recent-session.unread .recent-session-title { font-weight: 600; color: var(--text-primary); }
+
+/* Group menu: colour swatches and order buttons. */
+.session-org-modal .org-menu-row { margin: 14px 0 4px; }
+.session-org-modal .org-menu-label { display: block; margin-bottom: 8px; font-size: 13px; color: var(--text-secondary); }
+.session-org-modal .org-colors { display: flex; flex-wrap: wrap; gap: 10px; }
+.session-org-modal .org-color {
+  width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--group-color); cursor: pointer;
+}
+.session-org-modal .org-color[aria-pressed="true"] {
+  cursor: default; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text-primary);
+}
+.session-org-modal .org-color:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.session-org-modal .org-order { display: flex; gap: 10px; }
+.session-org-modal .org-order .modal-btn { flex: 1; }
+.session-org-modal .org-order .modal-btn:disabled { opacity: 0.4; cursor: default; }
+
+/* Session page ∧ / ∨: pinned to the right of the title row. */
+.session-step { display: inline-flex; flex: 0 0 auto; align-self: flex-start; gap: 6px; padding: 3px 0 0 8px; }
+.session-step-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 24px; padding: 0;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  color: var(--text-secondary); cursor: pointer;
+}
+.session-step-button:disabled { opacity: 0.35; cursor: default; }
+.session-step-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .session-step-button:not(:disabled):hover { color: var(--text-primary); border-color: var(--accent); }
+}
+html.native-mobile .session-step-button { width: 30px; height: 28px; }
+
+/* New-Session page group choice, under the Agent toggle. */
+.new-session-group { display: flex; justify-content: center; margin-top: 12px; }
+.new-session-group-button {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+  color: var(--text-secondary); font: inherit; font-size: 13px; cursor: pointer;
+}
+.new-session-group-button.has-group { color: var(--text-normal); border-color: var(--group-color, var(--border)); }
+.new-session-group-button .new-session-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.new-session-group-button .caret { opacity: 0.7; }
+.new-session-group-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .new-session-group-button:hover { color: var(--text-primary); border-color: var(--accent); }
+}
+.item-top > .unread-dot { margin-right: 0; }

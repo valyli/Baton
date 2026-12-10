@@ -75,6 +75,15 @@
   --syntax-violet: #b88aff;
   --syntax-deletion: #c74e39;
   --syntax-cyan: #13a7cd;
+  /* Session group colours (no orange: unread dot; no yellow: Needs input). */
+  --group-blue: #58a6ff;
+  --group-green: #3fb950;
+  --group-purple: #bc8cff;
+  --group-pink: #f778ba;
+  --group-cyan: #39c5cf;
+  --group-red: #f85149;
+  --group-gray: #8b949e;
+  --unread: #f0883e;
   --syntax-function: #82aaff;
   --syntax-keyword: #f78caa;
   --syntax-added: #a6e3a1;
