@@ -169,8 +169,8 @@ Done:
   When the title fits but these buttons do not, they move to a second line (`meta-below`).
 - Groups have one of 7 colours (no orange = unread, no yellow = Needs input): a dot on the header,
   a stripe on its rows, the session-page Group button. New groups take an unused colour; older
-  groups without one get a hash of the id (`default_color` / `groupColor`). The ⋯ menu also sets
-  the colour and moves the group up / down, staying open.
+  groups without one start at a hash of the id and skip colours already taken (stored on the
+  next write). The ⋯ menu also sets the colour and moves the group up / down, staying open.
 - Unread: a finished, unarchived Session active within 14 days whose lastActive is newer than
   max(mark `r`, account `unreadSince`) + 3 s shows an orange dot + bold title (list and Home).
   `r` (op `seen`) is written on open, leave, page hidden, and when a run ends on screen; the server

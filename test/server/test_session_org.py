@@ -175,6 +175,17 @@ def test_set_color_validates_and_old_groups_get_a_stable_color():
     assert painted["groups"][0]["color"] == "red"
 
 
+def test_old_groups_with_the_same_hash_get_different_colors():
+    # "a" and "h" both hash to gray; blue is taken, so "h" moves on to green.
+    org = {"groups": [{"id": "a", "name": "A"}, {"id": "x", "name": "X", "color": "blue"}, {"id": "h", "name": "H"}], "marks": {}}
+    assert session_org.default_color("a") == session_org.default_color("h") == "gray"
+    stored, _ = session_org.apply_op(org, "ungroup", ["s"])
+    assert [g["color"] for g in stored["groups"]] == ["gray", "blue", "green"]
+    # Stored colours no longer depend on the other groups.
+    later, _ = session_org.apply_op(stored, "delete_group", group_id="a")
+    assert [g["color"] for g in later["groups"]] == ["blue", "green"]
+
+
 def test_move_group_shifts_one_place_and_stops_at_the_ends():
     org = {"groups": [{"id": x, "name": x, "color": "blue"} for x in "abc"], "marks": {}}
     order = lambda o: "".join(g["id"] for g in o["groups"])

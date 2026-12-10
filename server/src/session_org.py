@@ -79,7 +79,18 @@ def default_color(group_id):
 
 
 def _with_colors(groups):
-    return [g if g.get("color") in GROUP_COLORS else {**g, "color": default_color(g["id"])} for g in groups]
+    """Groups without a colour start at their hash and skip colours already taken.
+    Any write stores them, so they stay put afterwards."""
+    used = {g.get("color") for g in groups}
+    result = []
+    for g in groups:
+        if g.get("color") not in GROUP_COLORS:
+            start = GROUP_COLORS.index(default_color(g["id"]))
+            ring = GROUP_COLORS[start:] + GROUP_COLORS[:start]
+            g = {**g, "color": next((c for c in ring if c not in used), ring[0])}
+            used.add(g["color"])
+        result.append(g)
+    return result
 
 
 def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None, color="", offset=0, last_active=None):
