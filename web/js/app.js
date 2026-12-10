@@ -1924,6 +1924,7 @@ var STEP_DOWN_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none"
   + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 var MAX_STEP_PAGES = 3;
 var _sessionNavLoads = {};
+var _sessionNavRefreshes = {}; // sessionId -> refreshes tried
 
 function sessionStepHtml() {
   return '<div class="session-step" role="group" aria-label="Switch session">'
@@ -1958,6 +1959,25 @@ function updateSessionStepButtons() {
   var nav = adjacentSessions();
   box.querySelector('[data-step="-1"]').disabled = !nav || nav.index <= 0;
   box.querySelector('[data-step="1"]').disabled = !nav || !(nav.index + 1 < nav.rows.length || nav.canLoadMore);
+  if (nav && nav.index < 0) refreshSessionNavList();
+}
+
+// A Session newer than the loaded list (just created, or started on the computer): fetch the
+// first page again, a few times while the Bridge catches up.
+function refreshSessionNavList() {
+  var app = state.appState;
+  var sessionId = app.session;
+  var tries = _sessionNavRefreshes[sessionId] || 0;
+  if (tries >= 3) return;
+  _sessionNavRefreshes[sessionId] = tries + 1;
+  var options = sessionListOptions(app.device, app.project.hash);
+  setTimeout(function () {
+    if (state.appState.session !== sessionId) return;
+    options.fetchPage(null).then(function (page) {
+      _listPages.applyFirst(options.key, page, options.itemsKey, options.idKey, true);
+      if (state.appState.session === sessionId) updateSessionStepButtons();
+    }).catch(function () {});
+  }, tries ? 5000 : 0);
 }
 
 // Opened from Home or a notification, the project's list may not be loaded yet.

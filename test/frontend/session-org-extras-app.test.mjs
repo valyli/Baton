@@ -228,6 +228,17 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
       assert.equal(document.querySelector('.session-group-button').dataset.groupColor, 'green');
     });
 
+    await context.test('a Session newer than the loaded list fetches the list again for ∧ / ∨', async () => {
+      state.appState = { device: 'D', project: { hash: 'P', name: 'Project' }, session: null, sessionPreview: '' };
+      page1.unshift(row('z', 0.5));
+      const before = sessionRequests.length;
+      window.loadMessages('z', 'S z');
+      await waitFor(function () { return step(-1) && !step(-1).disabled; });
+      assert.ok(sessionRequests.slice(before).some(function (p) { return p.cursor === undefined; }));
+      assert.equal(step(1).disabled, false);
+      page1.shift();
+    });
+
     await context.test('a new Session gets its group after the first send creates it', async () => {
       state.appState = { device: 'D', project: { hash: 'P', name: 'Project' }, session: '__new__', sessionPreview: '' };
       content.innerHTML = '<div class="new-session-group"></div>';
