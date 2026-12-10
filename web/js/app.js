@@ -1644,7 +1644,9 @@ async function rerenderSessionList(keepHead) {
   var head = keepHead && findHead();
   var headTop = head ? head.getBoundingClientRect().top : 0;
   var focused = head && head.contains(document.activeElement) ? document.activeElement.className : '';
-  renderListEntry(list.options, list.entry, content.scrollTop, head ? null : captureListAnchor(content));
+  // At the top, stay at the top: a group created above the first row should be visible.
+  var anchor = head || content.scrollTop <= 0 ? null : captureListAnchor(content);
+  renderListEntry(list.options, list.entry, content.scrollTop, anchor);
   if (head) {
     var next = findHead();
     if (next) content.scrollTop += layoutPixels(next.getBoundingClientRect().top - headTop);
