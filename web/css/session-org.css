@@ -41,6 +41,8 @@ html.native-mobile .org-toggle { min-height: 44px; font-size: 13px; }
   color: var(--text-primary); font: inherit; font-size: 15px; text-align: left; cursor: pointer;
 }
 .session-org-modal .org-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-org-modal .org-pick.current { border-color: var(--accent); cursor: default; }
+.session-org-modal .org-pick-current { flex: 0 0 auto; margin-left: auto; padding-left: 12px; color: var(--accent); font-size: 13px; }
 .session-org-modal .org-new-group,
 .session-org-modal .org-rename { display: flex; gap: 8px; }
 .session-org-modal .org-new-group .modal-input,
@@ -49,7 +51,7 @@ html.native-mobile .org-toggle { min-height: 44px; font-size: 13px; }
 .session-org-modal .org-delete { width: 100%; margin-top: 12px; }
 .session-org-modal .org-delete-hint { margin: 16px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
 @media (hover: hover) and (pointer: fine) {
-  .session-org-modal .org-pick:hover { border-color: var(--accent); }
+  .session-org-modal .org-pick:not(:disabled):hover { border-color: var(--accent); }
 }
 
 /* Select-mode Group / Archive buttons: icon only on phones. */

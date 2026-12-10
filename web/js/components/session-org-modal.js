@@ -49,7 +49,7 @@ function openModal(id, title, bodyHtml, mount) {
       controls.forEach(c => { c.disabled = c.dataset.wasDisabled === '1'; });
     }
   };
-  overlay.querySelector('.cancel').addEventListener('click', close);
+  overlay.querySelector('.modal-actions .cancel').addEventListener('click', close);
   overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
   overlay.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); close(); }
@@ -68,17 +68,23 @@ function bindNameInput(overlay, inputSelector, buttonSelector) {
   return input;
 }
 
-// Move the selected Sessions: into an existing group, a new one, or out of their group.
-export function openGroupPicker({ count, groups, anyGrouped, onMove, onCreate, onUngroup }) {
-  const groupButtons = groups.map(g => '<button type="button" class="org-pick" data-group="' + escapeHtml(g.id) + '">'
-    + '<span class="org-pick-name">' + escapeHtml(g.name) + '</span></button>').join('');
+// Move Sessions into an existing group, a new one, or out of their group.
+// The session page passes `title` and the Session's `currentGroupId`.
+export function openGroupPicker({ count, title, currentGroupId, groups, anyGrouped, onMove, onCreate, onUngroup }) {
+  const groupButtons = groups.map(g => {
+    const current = g.id === currentGroupId;
+    return '<button type="button" class="org-pick' + (current ? ' current' : '') + '" data-group="' + escapeHtml(g.id) + '"'
+      + (current ? ' disabled aria-current="true"' : '') + '>'
+      + '<span class="org-pick-name">' + escapeHtml(g.name) + '</span>'
+      + (current ? '<span class="org-pick-current">✓ Current</span>' : '') + '</button>';
+  }).join('');
   const body = (groups.length ? '<div class="org-pick-list">' + groupButtons + '</div>' : '')
     + '<form class="org-new-group"><input class="modal-input" type="text" maxlength="' + MAX_GROUP_NAME + '"'
     + ' autocomplete="off" placeholder="New group name" aria-label="New group name">'
     + '<button type="submit" class="modal-btn confirm">Create</button></form>'
     + (anyGrouped ? '<button type="button" class="modal-btn cancel org-ungroup">Remove from group</button>' : '');
-  const title = 'Move ' + count + ' session' + (count === 1 ? '' : 's') + ' to group';
-  openModal('sessionGroupPicker', title, body, (overlay, run) => {
+  const heading = title || 'Move ' + count + ' session' + (count === 1 ? '' : 's') + ' to group';
+  openModal('sessionGroupPicker', heading, body, (overlay, run) => {
     overlay.querySelectorAll('.org-pick').forEach(button => {
       button.addEventListener('click', () => run(button, 'Moving', () => onMove(button.dataset.group)));
     });

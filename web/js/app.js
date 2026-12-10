@@ -172,6 +172,26 @@ function sessionRenameButton() {
     + '<path d="m16 3 5 5-12 12-6 1 1-6Z M14 5l5 5"/></svg></button>';
 }
 
+function currentSessionGroup() {
+  var app = state.appState;
+  var org = app.project && peekSessionOrg(app.device, app.project.hash);
+  var groupId = org && org.marks[app.session]?.g;
+  return (groupId && org.groups.find(function (g) { return g.id === groupId; })) || null;
+}
+
+// Group shows the Session's group name; narrow screens drop the "Group" / "Archive" labels.
+function sessionOrgButtons() {
+  var group = currentSessionGroup();
+  var groupTitle = group ? 'Group: ' + group.name : 'Add to group';
+  return '<button class="session-meta-button session-group-button' + (group ? ' has-group' : '') + '" type="button"'
+    + ' title="' + esc(groupTitle) + '" aria-label="' + esc(groupTitle) + '"'
+    + ' onclick="event.stopPropagation();openCurrentSessionGroupPicker()">' + GROUP_ICON_SVG
+    + '<i class="session-meta-label">' + esc(group ? group.name : 'Group') + '</i></button>'
+    + '<button class="session-meta-button session-archive-button" type="button" title="Archive session" aria-label="Archive session"'
+    + ' onclick="event.stopPropagation();archiveCurrentSession(this)">' + ARCHIVE_ICON_SVG
+    + '<i class="session-meta-label">Archive</i></button>';
+}
+
 // Toggle select mode by mutating the live DOM (add/remove the checkbox column) —
 // no list re-fetch/re-render, so entering/leaving doesn't flash.
 function applySelectModeDom() {
@@ -553,7 +573,7 @@ function updateBreadcrumb() {
     titleHtml = '<span class="breadcrumb-sep">/</span><span class="breadcrumb-title">' + titleText + '</span>';
     if (state.appState.session !== '__new__') {
       titleMeta = '<div class="session-title-meta">' + sessionRuntimeControl() + agentMark
-        + sessionRenameButton() + '</div>';
+        + sessionRenameButton() + sessionOrgButtons() + '</div>';
     }
   }
   var titleSession = state.rootSessionId || state.appState.session || '';
@@ -632,11 +652,19 @@ function openHomeTerminalPage(button) {
 
 function updateBreadcrumbTruncation(nav) {
   if (!nav) return;
-  nav.classList.remove('is-truncated');
+  nav.classList.remove('is-truncated', 'meta-below');
   if (nav.classList.contains('expanded')) return;
   // Zoom can round the two integer measurements in opposite directions.
   var tolerance = document.documentElement.classList.contains('macos-page-zoom') || window.batonPageZoom?.enabled ? 1 : 0;
-  nav.classList.toggle('is-truncated', nav.scrollWidth > nav.clientWidth + tolerance);
+  var overflows = function () { return nav.scrollWidth > nav.clientWidth + tolerance; };
+  if (!overflows()) return;
+  // The title fits but its buttons don't: give the buttons a line of their own.
+  if (nav.querySelector('.session-title-meta')) {
+    nav.classList.add('meta-below');
+    if (!overflows()) return;
+    nav.classList.remove('meta-below');
+  }
+  nav.classList.add('is-truncated');
 }
 
 function toggleBreadcrumbExpand(nav) {
@@ -1720,6 +1748,66 @@ function openSessionGroupPicker() {
   });
 }
 
+// Session page: the open Session is the root Session, the one the list shows.
+async function applyCurrentSessionOrg(op, extra) {
+  var app = state.appState;
+  var sessionId = app.session;
+  await updateSessionOrg(app.device, app.project.hash, op, Object.assign({ sessionIds: [sessionId] }, extra));
+  if (state.appState.session === sessionId) updateBreadcrumb();
+}
+
+async function openCurrentSessionGroupPicker() {
+  var app = state.appState;
+  if (!app.project || !app.session || app.session === '__new__') return;
+  var sessionId = app.session;
+  var org = peekSessionOrg(app.device, app.project.hash)
+    || await fetchSessionOrg(app.device, app.project.hash).catch(function () { return null; });
+  if (state.appState.session !== sessionId) return;
+  var group = currentSessionGroup();
+  openGroupPicker({
+    count: 1,
+    title: 'Move this session to group',
+    currentGroupId: group ? group.id : '',
+    groups: org ? org.groups : [],
+    anyGrouped: !!group,
+    onMove: function (groupId) { return applyCurrentSessionOrg('move', { groupId: groupId }); },
+    onCreate: function (name) { return applyCurrentSessionOrg('create_group', { name: name }); },
+    onUngroup: function () { return applyCurrentSessionOrg('ungroup'); },
+  });
+}
+
+// An archive mark lapses while the Session is active, so a running Session is not archived.
+async function archiveCurrentSession(button) {
+  var app = state.appState;
+  if (!app.project || !app.session || app.session === '__new__' || button.hasAttribute('aria-busy')) return;
+  if (state.wsRunning || window.hasActivePermissionPrompt?.()) {
+    showToast('Wait for this session to stop before archiving it');
+    return;
+  }
+  var device = app.device;
+  var project = app.project;
+  var sessionId = app.session;
+  setButtonLoading(button, 'Archiving');
+  try {
+    await updateSessionOrg(device, project.hash, 'archive', { sessionIds: [sessionId] });
+  } catch (e) {
+    if (state.appState.session === sessionId) updateBreadcrumb();
+    showToast('Archive failed: ' + e.message);
+    return;
+  }
+  if (state.appState.session !== sessionId) return;
+  showToast('Archived');
+  loadSessions(device, project.hash, project.name);
+}
+
+function refreshCurrentSessionOrg(navVersion) {
+  var app = state.appState;
+  if (!app.project) return;
+  fetchSessionOrg(app.device, app.project.hash).then(function () {
+    if (navVersion === _navVersion) updateBreadcrumb();
+  }, function () {});
+}
+
 function openOrgGroupMenu(button) {
   var app = state.appState;
   var id = button.closest('.org-head')?.dataset.section.replace(/^g:/, '');
@@ -2209,6 +2297,7 @@ async function loadMessages(sessionId, preview, options) {
   state._titleTier = preview ? 3 : 0;
   state.wsRunning = false;
   updateBreadcrumb();
+  refreshCurrentSessionOrg(myNav);
   if (options.restoreGitStatus) openGitStatusPage({ restoring: true });
   // Skeleton before any await — loadViewerLibs can take a while and the old page would linger.
   var content = document.getElementById('content');
@@ -2583,6 +2672,7 @@ Object.assign(window, {
   browseNewProjectPath, newProjectParentDirectory, onNewProjectPathInput,
   exitSelectMode, toggleSelected, openDeleteModal, closeDeleteModal, submitDelete, onDeleteFilesToggle,
   toggleOrgSection, openOrgGroupMenu, openSessionGroupPicker, archiveSelectedSessions,
+  openCurrentSessionGroupPicker, archiveCurrentSession,
   startNewSession, onNewAsAgentToggle, toggleNewSessionRuntime, loadMessages, toggleActiveSessions,
   refreshSessionThreads, openAgentThreadsModal, closeAgentThreadsModal, switchAgentThread,
   openGitStatusPage,

@@ -164,6 +164,9 @@ Done:
 - Archived = explicit mark (lapses once the Session is active again, like CC) or auto: finished,
   ungrouped, and inactive for `autoArchiveDays` (Settings: Never/1/2/7/14 days, default 14).
   Opening an archived Session unarchives it. Home hides explicitly archived Sessions only.
+- The open Session's title row also has Group (shows the group name; same picker, current group
+  marked) and Archive (refused while running / needs input; on success returns to the list).
+  When the title fits but these buttons do not, they move to a second line (`meta-below`).
 - Org data lives in its own `ORG#` item because Bridge sync replaces SESS# rows whole. The GET
   returns `pinnedSessions` (rows of grouped / unarchived Sessions) so they show before their
   page loads; while Archived is collapsed, preloading stops once pages are past the cutoff.
