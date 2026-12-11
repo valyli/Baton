@@ -45,7 +45,7 @@ def install(token, platform=''):
 
 
 def test_tokens_are_reusable_until_they_expire_or_the_key_rotates(rows, monkeypatch):
-    token = asyncio.run(main.start_token())['token']
+    token = asyncio.run(main.start_token(REQUEST, Response()))['token']
     assert exchange(token) == exchange(token) == (200, {'apiKey': KEY})
     assert KEY not in str(rows[token])
     script = install(token)
@@ -100,3 +100,36 @@ def test_removing_a_device_notifies_its_bridge_then_deletes_only_its_rows(monkey
     assert reply == {'ok': True, 'deletedSessions': 1}
     assert notified == [(api_key.account_id(KEY), 'https://ws.test/v1', 'Mac')]
     assert deleted == ['DEV#Mac', 'SESS#Mac#p#s', 'PROJ#Mac#p']
+
+
+@pytest.mark.real_key
+def test_start_token_needs_the_key(rows):
+    response = Response()
+    keyless = SimpleNamespace(headers={}, url=REQUEST.url)
+    assert asyncio.run(main.start_token(keyless, response)) == {'message': 'Forbidden'} and response.status_code == 403
+    assert rows == {}
+
+
+@pytest.mark.real_key
+@pytest.mark.parametrize('path', ['/api/health', '/%61pi/health', '/api%2Fhealth', '/%2561pi/health', '/./api/health',
+                                  '//api/health', '/x/../api/health', '/api', '/api/'])
+def test_encoded_api_paths_need_the_key(monkeypatch, path):
+    # API Gateway only requires the key on /api/{proxy+}; these paths reach the app through the keyless
+    # /{proxy+} and must not be served without it.
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(api_key, 'current_key', lambda: KEY)
+    client = TestClient(main.app)
+    assert client.get(path).status_code in (403, 404)
+    assert client.get(path, headers={'x-api-key': 'guess'}).status_code in (403, 404)
+    assert client.post('/%61pi/auth/start-token').status_code == 403
+    assert client.get('/api/health', headers={'x-api-key': KEY}).json()['status'] == 'ok'
+
+
+@pytest.mark.real_key
+def test_paths_outside_api_and_docs(monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(api_key, 'current_key', lambda: 1 / 0)
+    client = TestClient(main.app)
+    assert client.get('/apiary').status_code == 404
+    for path in ('/docs', '/redoc', '/openapi.json'):
+        assert client.get(path).status_code == 404
