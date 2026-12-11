@@ -1,3 +1,4 @@
+import posixpath
 import secrets
 import time
 import uvicorn
@@ -6,12 +7,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 from pydantic import BaseModel
 import os
 
 import api_key as deployment_key
 
-app = FastAPI()
+# No /docs, /redoc or /openapi.json: they sit outside /api, so API Gateway serves them without a key.
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.exception_handler(deployment_key.KeyUnavailable)
@@ -19,6 +22,34 @@ async def key_unavailable(_request, _error):
     return JSONResponse({"error": "temporarily unavailable"}, status_code=503)
 
 
+def _is_api_path(path):
+    # scope["path"] is already percent-decoded, so "/%61pi/…" and "/api%2F…" arrive here as "/api/…".
+    # The router matches the path as is; the normalized form also catches "/./api/…" and "//api/…".
+    normalized = "/" + posixpath.normpath("/" + path).lstrip("/")
+    return any(p == "/api" or p.startswith("/api/") for p in (path, normalized))
+
+
+class RequireKeyForApi:
+    """API Gateway requires the key only on paths it matches to /api/{proxy+}. An encoded path such as
+    "/%61pi/health" matches the keyless /{proxy+} instead, and is decoded back to /api/health here, so
+    every /api route is checked again in the app."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and _is_api_path(scope["path"]):
+            try:
+                allowed = deployment_key.is_current(Headers(scope=scope).get("x-api-key"))
+            except deployment_key.KeyUnavailable:
+                return await JSONResponse({"error": "temporarily unavailable"}, status_code=503)(scope, receive, send)
+            if not allowed:
+                return await JSONResponse({"message": "Forbidden"}, status_code=403)(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+# Added first so it runs inside CORS: a rejected request still carries CORS headers.
+app.add_middleware(RequireKeyForApi)
 # GZipMiddleware must come before CORS so it sees the final body before CORS adds headers
 app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
 # max_age caches the CORS preflight for cross-origin clients (Tauri webviews).
@@ -78,8 +109,12 @@ def _redeem_token(token):
 
 
 @app.post("/api/auth/start-token")
-async def start_token():
+async def start_token(request: Request, response: Response):
     """Token for Setup's Start URL, QR code and install command."""
+    # The token is exchanged for the deployment key, so it is never handed out on the middleware alone.
+    if not deployment_key.is_current(request.headers.get("x-api-key")):
+        response.status_code = 403
+        return {"message": "Forbidden"}
     token = secrets.token_hex(16)
     _system_table().put_item(Item={"pk": "TOKEN", "sk": token, "keyName": deployment_key.key_name(),
         "ttl": int(time.time()) + TOKEN_SECONDS})

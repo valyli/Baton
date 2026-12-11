@@ -47,8 +47,8 @@ def is_current(key):
 
 
 def account_id(key):
-    # Pinned at deploy (install.sh) so a rotated key keeps the data; any other key still gets its
-    # own empty account, as before pinning. KeyUnavailable propagates (503) rather than guessing,
+    # Pinned at deploy (install.sh) so a rotated key keeps the data. Any other key is already refused
+    # with 403 on /api (main.RequireKeyForApi); the hash only keeps it out of the pinned account. KeyUnavailable propagates (503) rather than guessing,
     # which would split a rotated deployment's data into a second account.
     pinned = os.environ.get("ACCOUNT_ID")
     if pinned and is_current(key):
