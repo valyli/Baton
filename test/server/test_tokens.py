@@ -110,19 +110,36 @@ def test_start_token_needs_the_key(rows):
     assert rows == {}
 
 
+@pytest.mark.parametrize('path', ['/api', '/api/', '/api/health', '/./api/health', '//api/health', '/x/../api/health',
+                                  '/api/a/b/../../../x', '/api/bridge/file/../../x'])
+def test_every_path_the_router_or_a_normalizer_sees_as_api_is_checked(path):
+    assert main._is_api_path(path)
+
+
+@pytest.mark.parametrize('path', ['/', '/apiary', '/auth/exchange-token', '/index.html', '/x/api/health'])
+def test_paths_outside_api_are_not_checked(path):
+    assert not main._is_api_path(path)
+
+
 @pytest.mark.real_key
-@pytest.mark.parametrize('path', ['/api/health', '/%61pi/health', '/api%2Fhealth', '/%2561pi/health', '/./api/health',
-                                  '//api/health', '/x/../api/health', '/api', '/api/'])
+@pytest.mark.parametrize('path', ['/api/health', '/%61pi/health', '/api%2Fhealth', '/%61%70%69/version'])
 def test_encoded_api_paths_need_the_key(monkeypatch, path):
     # API Gateway only requires the key on /api/{proxy+}; these paths reach the app through the keyless
-    # /{proxy+} and must not be served without it.
+    # /{proxy+}, decoded back to /api/…, and must not be served without it.
     from fastapi.testclient import TestClient
     monkeypatch.setattr(api_key, 'current_key', lambda: KEY)
     client = TestClient(main.app)
-    assert client.get(path).status_code in (403, 404)
-    assert client.get(path, headers={'x-api-key': 'guess'}).status_code in (403, 404)
+    assert client.get(path).status_code == 403
+    assert client.get(path, headers={'x-api-key': 'guess'}).status_code == 403
     assert client.post('/%61pi/auth/start-token').status_code == 403
-    assert client.get('/api/health', headers={'x-api-key': KEY}).json()['status'] == 'ok'
+    assert client.get(path, headers={'x-api-key': KEY}).status_code == 200
+
+
+@pytest.mark.real_key
+def test_an_unreadable_key_on_an_api_path_is_a_503(monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(api_key, 'current_key', lambda: (_ for _ in ()).throw(api_key.KeyUnavailable()))
+    assert TestClient(main.app).get('/%61pi/health', headers={'x-api-key': KEY}).status_code == 503
 
 
 @pytest.mark.real_key

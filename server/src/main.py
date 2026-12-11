@@ -24,8 +24,9 @@ async def key_unavailable(_request, _error):
 
 def _is_api_path(path):
     # scope["path"] is already percent-decoded, so "/%61pi/…" and "/api%2F…" arrive here as "/api/…".
-    path = "/" + posixpath.normpath("/" + path).lstrip("/")
-    return path == "/api" or path.startswith("/api/")
+    # The router matches the path as is; the normalized form also catches "/./api/…" and "//api/…".
+    normalized = "/" + posixpath.normpath("/" + path).lstrip("/")
+    return any(p == "/api" or p.startswith("/api/") for p in (path, normalized))
 
 
 class RequireKeyForApi:
@@ -107,10 +108,11 @@ def _redeem_token(token):
 
 @app.post("/api/auth/start-token")
 async def start_token(request: Request, response: Response):
+    """Token for Setup's Start URL, QR code and install command."""
+    # The token is exchanged for the deployment key, so it is never handed out on the middleware alone.
     if not deployment_key.is_current(request.headers.get("x-api-key")):
         response.status_code = 403
         return {"message": "Forbidden"}
-    """Token for Setup's Start URL, QR code and install command."""
     token = secrets.token_hex(16)
     _system_table().put_item(Item={"pk": "TOKEN", "sk": token, "keyName": deployment_key.key_name(),
         "ttl": int(time.time()) + TOKEN_SECONDS})

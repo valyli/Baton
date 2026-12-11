@@ -29,7 +29,7 @@ Keyboard detection baseline: `_vpBaseHeight = visualViewport.height` (snapshot a
 localStorage: _ak (btoa API key), _as (server URL)
 ```
 
-1. `initConnection()`: GET `/api/health` to verify connectivity
+1. `initConnection()`: GET `/api/health` (with `x-api-key`) to verify connectivity and the key: 403 = wrong key, 503 = key temporarily unreadable
 2. GET `/api/bridge/config` to get `wsUrl` (WebSocket endpoint)
 3. All REST requests include `x-api-key` header
 
