@@ -370,6 +370,105 @@
 
   window.linkifyPreviewAddresses = linkifyPreviewAddresses;
 
+  // Bare file paths in chat become `.path-link`s that open the files page (goto.js).
+  // CJK text, spaces, quotes, `,;=` and URL-ish characters end a path.
+  var PATH_TOKEN = /[^\s<>"'`|,;=，。、；：！？（）「」『』【】《》〈〉“”‘’…\u2e80-\u9fff\uac00-\ud7af\uff00-\uffef]+/g;
+  var PATH_OPENERS = '([{';
+  var PATH_CLOSERS = ')]}';
+
+  // Like goto.js parseGotoInput, but returns offsets so the surrounding text is kept.
+  function pathSpan(text) {
+    var start = 0, end = text.length;
+    for (var changed = true; changed && start < end;) {
+      changed = false;
+      var tail = text.slice(start, end);
+      var trailing = /[.:!?]+$/.exec(tail);
+      if (trailing && !/(?:^|[\\/])\.{1,2}$/.test(tail)) {
+        end -= trailing[0].length; changed = true; continue;
+      }
+      var open = PATH_OPENERS.indexOf(tail[0]);
+      var close = PATH_CLOSERS.indexOf(tail[tail.length - 1]);
+      if (open >= 0 && open === close) { start++; end--; changed = true; continue; }
+      if (close >= 0 && tail.split(PATH_CLOSERS[close]).length > tail.split(PATH_OPENERS[close]).length) {
+        end--; changed = true; continue;
+      }
+      if (open >= 0 && tail.split(PATH_OPENERS[open]).length > tail.split(PATH_CLOSERS[open]).length) {
+        start++; changed = true;
+      }
+    }
+    return { start: start, end: Math.max(start, end) };
+  }
+
+  // `wholeCode`: the entire inline code is this token, so extensionless relative paths count.
+  function isChatPath(token, mode) {
+    if (/:\/\/|[*?{}$%]/.test(token)) return false;
+    var path = token.replace(/#L\d+(?:-L?\d+)?$/, '').replace(/(?::\d+){1,2}(?:-\d+)?$/, '');
+    if (/#/.test(path) || /:/.test(path.replace(/^[a-z]:(?=[\\/])/i, ''))) return false;
+    if (/^(?:\/[^/\\]+\/[^/\\]|[a-z]:[\\/][^/\\]+[\\/][^/\\]|~[/\\][^/\\])/i.test(path)) return true;
+    if (mode === 'pre') return false;
+    if (/^\.{1,2}[/\\][^/\\]/.test(path)) return true;
+    if (!/^[^/\\@~][^/\\]*[/\\][^/\\]/.test(path) || /^(?:[a-z0-9-]+\.)+[a-z]{2,}[/\\]/i.test(path)) return false;
+    return mode === 'wholeCode' || /\.[a-z][a-z0-9]{0,7}$/i.test(path);
+  }
+
+  function pathLink(doc, text) {
+    var link = doc.createElement('span');
+    link.className = 'path-link';
+    link.setAttribute('role', 'link');
+    link.setAttribute('tabindex', '0');
+    link.dataset.path = text;
+    link.textContent = text;
+    return link;
+  }
+
+  function linkifyPathText(node, mode) {
+    var text = node.textContent;
+    var doc = node.ownerDocument;
+    if (mode === 'code') {
+      var whole = pathSpan(text.trim());
+      var trimmed = text.trim().slice(whole.start, whole.end);
+      if (trimmed && !/\s/.test(trimmed) && isChatPath(trimmed, 'wholeCode')) {
+        var at = text.indexOf(trimmed);
+        node.replaceWith(text.slice(0, at), pathLink(doc, trimmed), text.slice(at + trimmed.length));
+        return;
+      }
+    }
+    var parts = [];
+    var offset = 0;
+    var match;
+    PATH_TOKEN.lastIndex = 0;
+    while ((match = PATH_TOKEN.exec(text))) {
+      var span = pathSpan(match[0]);
+      var token = match[0].slice(span.start, span.end);
+      if (!token || !isChatPath(token, mode === 'pre' ? 'pre' : 'text')) continue;
+      var begin = match.index + span.start;
+      parts.push(text.slice(offset, begin), pathLink(doc, token));
+      offset = begin + token.length;
+    }
+    if (!offset) return;
+    parts.push(text.slice(offset));
+    node.replaceWith.apply(node, parts.filter(function (part) { return part !== ''; }));
+  }
+
+  // Code blocks only link full paths (/…, ~/…); prose and inline code also take relative ones.
+  function linkifyPaths(html) {
+    if (!/[/\\]/.test(html.replace(/<\/?[a-z][^>]*>/gi, ''))) return html;
+    var template = document.createElement('template');
+    template.innerHTML = html;
+    var walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) {
+      var parent = walker.currentNode.parentElement;
+      if (!parent || parent.closest('a, button, .file-link, .path-link, .mermaid-block, .katex, .code-block-head, .codex-visualization')) continue;
+      if (!/[/\\]/.test(walker.currentNode.textContent)) continue;
+      var mode = parent.closest('pre') ? 'pre' : parent.closest('code') ? 'code' : 'text';
+      nodes.push([walker.currentNode, mode]);
+    }
+    if (!nodes.length) return html;
+    nodes.forEach(function (entry) { linkifyPathText(entry[0], entry[1]); });
+    return template.innerHTML;
+  }
+
   // Shared by chat and sanitized project documents.
   window.decorateMarkdown = function (root) {
     var alerts = { NOTE: 'Note', TIP: 'Tip', IMPORTANT: 'Important', WARNING: 'Warning', CAUTION: 'Caution' };
@@ -395,7 +494,7 @@
 
   window.renderMd = function (text) {
     if (!text || !text.trim()) return '';
-    var html = linkifyPreviewAddresses(rewriteFileLinks(marked.parse(text)));
+    var html = linkifyPaths(linkifyPreviewAddresses(rewriteFileLinks(marked.parse(text))));
     if (/\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(html)) {
       var template = document.createElement('template');
       template.innerHTML = html;

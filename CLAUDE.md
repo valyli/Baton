@@ -519,6 +519,14 @@ Replaced the old tmux send-keys approach (deleted in Phase 2E). Full design: `do
   nearest existing folder. Recent: 5 per server + device in localStorage.
 - `goToPath()` is the shared entry for chat path links. Android Back clicks the first `.cancel`
   in a modal, so only the dialog's Cancel uses that class.
+- Chat path links (`markdown.js` `linkifyPaths`, applied in `renderMd` only, so not in project
+  documents or tool output): bare `/a/b…` (≥ 2 levels), `C:\a\b`, `~/…`, `./…`, `../…`, and
+  relative paths with a slash and a file extension become `.path-link` spans; inline code that is
+  wholly one relative path counts without an extension; fenced code only takes `/…` and `~/…`.
+  `:3` / `#L3-L9` stay in the link; wrapping quotes, brackets and trailing punctuation do not.
+  URLs, `*?{}$%`, `host:/x`, existing links, Mermaid and math are skipped; existence is not
+  checked until a click (`goto.js` `openPathLink`: one at a time, not while text is selected;
+  a failure opens the Go to dialog). Relative paths resolve against the Session's project.
 
 ### Session Launch (headless)
 - Existing session with no live CC process → `_pool.send` spawns a headless `claude -p --resume <id>`; the persistent process becomes the single writer. No tmux, no wait-for-ready, no trust-dialog handling (headless inherits the folder's trust state).

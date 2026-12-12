@@ -221,3 +221,49 @@ test('pasting on the files page jumps to a path and opens the dialog for other t
   await settle();
   assert.equal(requests.length, 0);
 });
+
+test('chat path links open in the Session project, and a missing path opens the dialog', async () => {
+  reset();
+  document.querySelector('.goto-overlay')?.style.setProperty('display', 'none');
+  const message = document.createElement('div');
+  message.innerHTML = '<p>见 <code><span class="path-link" role="link" tabindex="0" data-path="src/orders/list.ts:3">src/orders/list.ts:3</span></code>'
+    + ' 和 <span class="path-link" data-path="~/research/reveiw">~/research/reveiw</span></p>';
+  document.body.append(message);
+  const [file, missing] = message.querySelectorAll('.path-link');
+  file.click();
+  file.click();
+  assert.equal(file.getAttribute('aria-busy'), 'true');
+  const locate = await answer('locate', {
+    exists: true, type: 'file', target: '/home/u/work/app/src/orders/list.ts', home: '/home/u',
+    path: '/home/u/work/app/src/orders/list.ts', projectPath: 'src/orders/list.ts',
+  });
+  assert.equal(requests.filter(request => request.operation === 'locate').length, 1);
+  assert.equal(locate.path, 'src/orders/list.ts');
+  assert.equal(locate.projectHash, '-home-u-work-app');
+  await settle();
+  assert.deepEqual(opened, [{ context: null, path: 'src/orders', options: { highlight: 'list.ts' } }]);
+  assert.deepEqual(files, [['/home/u/work/app/src/orders/list.ts', 'list.ts', '3', null, { projectHash: '-home-u-work-app' }]]);
+  assert.equal(file.hasAttribute('aria-busy'), false);
+
+  reset();
+  missing.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await answer('locate', {
+    exists: false, target: '/home/u/research/reveiw', home: '/home/u',
+    nearest: { path: '/home/u/research', fsRoot: '/', rootPath: 'home/u/research', homePath: 'research' },
+  });
+  await settle();
+  const overlay = document.querySelector('.goto-overlay');
+  assert.equal(overlay.style.display, 'flex');
+  assert.equal(overlay.querySelector('.goto-input').value, '~/research/reveiw');
+  assert.equal(overlay.querySelector('.goto-error').textContent, 'Not found: ~/research/reveiw');
+  overlay.querySelector('.goto-cancel').click();
+
+  // Selecting the link text (long press, drag) must not navigate.
+  reset();
+  window.getSelection().selectAllChildren(message);
+  file.click();
+  await settle();
+  assert.equal(requests.length, 0);
+  window.getSelection().removeAllRanges();
+  message.remove();
+});

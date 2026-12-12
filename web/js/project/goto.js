@@ -366,6 +366,40 @@ export function handleFilesPaste(event) {
 
 document.addEventListener('paste', handleFilesPaste);
 
+var openingPathLink = null;
+
+// Chat path links (markdown.js `.path-link`): relative paths resolve against the Session's project.
+export function openPathLink(link) {
+  var path = link?.dataset?.path;
+  if (!path || openingPathLink) return null;
+  link.setAttribute('aria-busy', 'true');
+  openingPathLink = goToPath(path).catch(function (failure) {
+    openGotoDialog(path, failure);
+  }).finally(function () {
+    link.removeAttribute('aria-busy');
+    openingPathLink = null;
+  });
+  return openingPathLink;
+}
+
+function selectingIn(link) {
+  var selection = window.getSelection?.();
+  return !!selection && !selection.isCollapsed && selection.containsNode?.(link, true);
+}
+
+document.addEventListener('click', function (event) {
+  var link = event.target?.closest?.('.path-link');
+  if (!link || event.button || selectingIn(link)) return;
+  event.preventDefault();
+  openPathLink(link);
+});
+
+document.addEventListener('keydown', function (event) {
+  if (event.key !== 'Enter' || !event.target?.classList?.contains('path-link')) return;
+  event.preventDefault();
+  openPathLink(event.target);
+});
+
 Object.assign(window, {
   openGotoDialog: openGotoDialog,
   goToPath: goToPath,
