@@ -141,6 +141,15 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
       window.openOrgGroupMenu(content.querySelector('.org-head[data-section="g:g1"] .org-menu'));
       const swatch = function (c) { return menu().querySelector('.org-color[data-color="' + c + '"]'); };
       const move = function (offset) { return menu().querySelector('.org-move[data-offset="' + offset + '"]'); };
+      // The menu covers the list, so it lists the groups itself with this one marked.
+      const order = function () {
+        return Array.from(menu().querySelectorAll('.org-order-list .org-order-item')).map(function (li) {
+          return (li.classList.contains('current') ? '*' : '') + li.querySelector('.org-order-num').textContent + ' '
+            + li.querySelector('.org-order-name').textContent + ':' + li.querySelector('.group-dot').dataset.groupColor;
+        });
+      };
+      assert.deepEqual(order(), ['1 Two:cyan', '*2 One:red']);
+      assert.equal(menu().querySelector('.org-order-item.current').getAttribute('aria-current'), 'true');
       assert.equal(swatch('red').getAttribute('aria-pressed'), 'true');
       assert.equal(move(-1).disabled, false);
       assert.equal(move(1).disabled, true);
@@ -151,12 +160,14 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
       assert.deepEqual(posts.at(-1), { device: 'D', project: 'P', op: 'set_color', groupId: 'g1', color: 'green' });
       assert.ok(menu());
       assert.deepEqual(heads(), ['g:g2:cyan', 'g:g1:green']);
+      assert.deepEqual(order(), ['1 Two:cyan', '*2 One:green']);
 
       move(-1).click();
       await waitFor(function () { return !move(1).disabled; });
       assert.deepEqual(posts.at(-1), { device: 'D', project: 'P', op: 'move_group', groupId: 'g1', offset: -1 });
       assert.equal(move(-1).disabled, true);
       assert.deepEqual(heads(), ['g:g1:green', 'g:g2:cyan']);
+      assert.deepEqual(order(), ['*1 One:green', '2 Two:cyan']);
 
       failNext = new Error('Network down');
       move(1).click();
@@ -165,6 +176,7 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
       assert.equal(move(1).disabled, false);
       assert.equal(move(-1).disabled, true);
       assert.deepEqual(heads(), ['g:g1:green', 'g:g2:cyan']);
+      assert.deepEqual(order(), ['*1 One:green', '2 Two:cyan']);
       menu().querySelector('.modal-actions .cancel').click();
       assert.equal(menu(), null);
     });

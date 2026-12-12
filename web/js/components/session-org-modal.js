@@ -115,7 +115,8 @@ export function openGroupPicker({ count, title, currentGroupId, currentLabel, gr
 
 // Rename, recolour, reorder or delete a group; deleting keeps its Sessions in the main list.
 // Colour and order changes keep the menu open; `position()` returns the group's current
-// { color, index, total } after each one.
+// { color, index, groups } after each one, `groups` being every group as { id, name, color } in
+// list order. The menu covers the list, so the order row shows that list with this group marked.
 export function openGroupMenu({ group, count, position, onRename, onDelete, onColor, onMove }) {
   const colors = Object.keys(COLOR_NAMES).map(c => '<button type="button" class="org-color" data-color="' + c + '"'
     + ' data-group-color="' + c + '" aria-label="' + COLOR_NAMES[c] + '" title="' + COLOR_NAMES[c] + '"></button>').join('');
@@ -127,7 +128,8 @@ export function openGroupMenu({ group, count, position, onRename, onDelete, onCo
     + '<div class="org-menu-row"><span class="org-menu-label" id="orgOrderLabel">Order</span>'
     + '<div class="org-order" role="group" aria-labelledby="orgOrderLabel">'
     + '<button type="button" class="modal-btn cancel org-move" data-offset="-1">↑ Move up</button>'
-    + '<button type="button" class="modal-btn cancel org-move" data-offset="1">↓ Move down</button></div></div>'
+    + '<button type="button" class="modal-btn cancel org-move" data-offset="1">↓ Move down</button></div>'
+    + '<ol class="org-order-list" aria-label="Group order"></ol></div>'
     + '<p class="org-delete-hint">Deleting the group keeps its ' + count + ' session' + (count === 1 ? '' : 's')
     + '; they move back to the main list.</p>'
     + '<button type="button" class="modal-btn confirm danger org-delete">Delete group</button>';
@@ -150,8 +152,18 @@ export function openGroupMenu({ group, count, position, onRename, onDelete, onCo
         b.disabled = on;
       });
       overlay.querySelectorAll('.org-move').forEach(b => {
-        b.disabled = b.dataset.offset === '-1' ? at.index <= 0 : at.index >= at.total - 1;
+        b.disabled = b.dataset.offset === '-1' ? at.index <= 0 : at.index >= at.groups.length - 1;
       });
+      const list = overlay.querySelector('.org-order-list');
+      list.innerHTML = at.groups.map((g, i) => '<li class="org-order-item' + (i === at.index ? ' current" aria-current="true' : '') + '"'
+        + ' data-group-color="' + escapeHtml(g.color || '') + '">'
+        + '<span class="org-order-num">' + (i + 1) + '</span>' + groupDot(g.color)
+        + '<span class="org-order-name">' + escapeHtml(g.name) + '</span></li>').join('');
+      const current = list.querySelector('.current');
+      if (current && current.offsetTop < list.scrollTop) list.scrollTop = current.offsetTop;
+      else if (current && current.offsetTop + current.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = current.offsetTop + current.offsetHeight - list.clientHeight;
+      }
     };
     overlay.querySelectorAll('.org-color').forEach(b => {
       b.addEventListener('click', () => run(b, '', () => onColor(b.dataset.color), sync));
