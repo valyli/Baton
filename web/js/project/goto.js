@@ -382,14 +382,33 @@ export function openPathLink(link) {
   return openingPathLink;
 }
 
+var LONG_PRESS_MS = 500;
+var pathTouch = null;
+
 function selectingIn(link) {
   var selection = window.getSelection?.();
   return !!selection && !selection.isCollapsed && selection.containsNode?.(link, true);
 }
 
+// A long press selects the path text; some WebViews still send a click when it ends.
+function longPressed(link) {
+  var touch = pathTouch;
+  pathTouch = null;
+  return !!touch && touch.link === link && touch.end - touch.start >= LONG_PRESS_MS;
+}
+
+document.addEventListener('touchstart', function (event) {
+  var link = event.target?.closest?.('.path-link');
+  pathTouch = link && event.touches?.length === 1 ? { link: link, start: Date.now(), end: 0 } : null;
+}, { passive: true, capture: true });
+
+document.addEventListener('touchend', function () {
+  if (pathTouch) pathTouch.end = Date.now();
+}, { passive: true, capture: true });
+
 document.addEventListener('click', function (event) {
   var link = event.target?.closest?.('.path-link');
-  if (!link || event.button || selectingIn(link)) return;
+  if (!link || event.button || longPressed(link) || selectingIn(link)) return;
   event.preventDefault();
   openPathLink(link);
 });

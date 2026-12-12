@@ -525,7 +525,7 @@ Replaced the old tmux send-keys approach (deleted in Phase 2E). Full design: `do
   wholly one relative path counts without an extension; fenced code only takes `/…` and `~/…`.
   `:3` / `#L3-L9` stay in the link; wrapping quotes, brackets and trailing punctuation do not.
   URLs, `*?{}$%`, `host:/x`, existing links, Mermaid and math are skipped; existence is not
-  checked until a click (`goto.js` `openPathLink`: one at a time, not while text is selected;
+  checked until a click (`goto.js` `openPathLink`: one at a time, not while text is selected or after a ≥ 500 ms press;
   a failure opens the Go to dialog). Relative paths resolve against the Session's project.
 
 ### Session Launch (headless)

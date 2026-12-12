@@ -265,5 +265,25 @@ test('chat path links open in the Session project, and a missing path opens the 
   await settle();
   assert.equal(requests.length, 0);
   window.getSelection().removeAllRanges();
+
+  // A long press is not a tap, even if the WebView sends a click when it ends.
+  const touch = type => {
+    const event = new window.Event(type, { bubbles: true });
+    Object.defineProperty(event, 'touches', { value: type === 'touchstart' ? [{}] : [] });
+    file.dispatchEvent(event);
+  };
+  const realNow = Date.now;
+  let now = 1000;
+  Date.now = () => now;
+  try {
+    touch('touchstart'); now += 800; touch('touchend'); file.click();
+    await settle();
+    assert.equal(requests.length, 0);
+    touch('touchstart'); now += 120; touch('touchend'); file.click();
+    await settle();
+    assert.equal(requests.filter(request => request.operation === 'locate').length, 1);
+  } finally {
+    Date.now = realNow;
+  }
   message.remove();
 });
