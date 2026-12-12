@@ -254,10 +254,13 @@ template. S3 bucket / ECR repo / AWS account id are derived automatically by
     `backgroundTasks: N` (distinct task ids). CC ends its turn while the task runs and resumes the
     session with a `<task-notification>`; so Done (and its push + unread dot) only comes after that
     report-back turn ends, or once the task is killed. Applied in discover, `checkStopped`
-    (`inspectActiveSession`), the watcher (`postSessionMeta`) and pool turn ends; one /proc scan is
-    cached on `runningInfo`. `sync.backgroundTaskCounts` holds the Background sessions and the
-    watcher rechecks them every 30s (`BACKGROUND_RECHECK_INTERVAL`), since a task ending writes
-    nothing to the jsonl. The server keeps `backgroundTasks` only on `running` rows and reads it
+    (`inspectActiveSession`), the watcher (`currentClaudeStatus`) and pool turn ends; one /proc scan
+    is cached on `runningInfo`. Roster-active daemon agents keep the daemon's state. A session stays
+    Background for `BACKGROUND_GRACE_MS` (10s) after its last task is seen, because the task's process
+    exits a moment before CC starts the report-back turn (else Done would alert twice); any
+    non-completed status clears that. `sync.backgroundTaskCounts` holds the Background sessions and
+    the watcher rechecks them every 30s (`BACKGROUND_RECHECK_INTERVAL`) through each session's file
+    queue (after any transcript update in flight), since a task ending writes nothing to the jsonl. The server keeps `backgroundTasks` only on `running` rows and reads it
     back only when the public status is `running`. A long-lived background process (a dev server)
     keeps the session Background until it exits.
   - `getRunningInfo()`: `ps aux` + `--resume` arg extraction → exact session ID + project cwd

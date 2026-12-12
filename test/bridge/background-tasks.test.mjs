@@ -4,6 +4,7 @@ import os from 'os';
 import path from 'path';
 import test from 'node:test';
 import {
+  BACKGROUND_GRACE_MS,
   countBackgroundTasks,
   descendantPids,
   liveBackgroundTasks,
@@ -67,6 +68,22 @@ test('only an ended turn is promoted, and the count distinguishes Background', (
   assert.deepEqual(withBackgroundTasks('needs_input', SID, runningInfo), { status: 'needs_input', backgroundTasks: 0 });
 });
 
+test('a task that just ended stays Background until the report-back turn can start', () => {
+  const sid = '83838383-8383-4838-8838-838383838383';
+  const tasks = new Map([[sid, 2]]);
+  const t0 = 1_000_000;
+  assert.deepEqual(withBackgroundTasks('completed', sid, { backgroundTasks: tasks }, t0), { status: 'running', backgroundTasks: 2 });
+  // The fd is gone but CC has not started the report-back turn yet.
+  assert.deepEqual(withBackgroundTasks('completed', sid, { backgroundTasks: new Map() }, t0 + 2000), { status: 'running', backgroundTasks: 2 });
+  // The report-back turn started: its own end is Done straight away.
+  assert.equal(withBackgroundTasks('running', sid, { backgroundTasks: new Map() }, t0 + 3000).status, 'running');
+  assert.deepEqual(withBackgroundTasks('completed', sid, { backgroundTasks: new Map() }, t0 + 4000), { status: 'completed', backgroundTasks: 0 });
+  // A killed task: Done once the grace has passed.
+  withBackgroundTasks('completed', sid, { backgroundTasks: tasks }, t0);
+  assert.equal(withBackgroundTasks('completed', sid, { backgroundTasks: new Map() }, t0 + BACKGROUND_GRACE_MS - 1).status, 'running');
+  assert.deepEqual(withBackgroundTasks('completed', sid, { backgroundTasks: new Map() }, t0 + BACKGROUND_GRACE_MS), { status: 'completed', backgroundTasks: 0 });
+});
+
 function endedSession(sessionId) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'baton-bg-session-'));
   const project = '-tmp-bg-project';
@@ -79,7 +96,8 @@ function endedSession(sessionId) {
   return { root, project, filePath };
 }
 
-test('stopped polling moves Background → Done only when its tasks end', () => {
+test('stopped polling moves Background → Done only when its tasks end', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 5_000_000 });
   const fixture = endedSession(SID);
   const active = {
     sessionId: SID, nativeSessionId: SID, deviceName: 'test-device', projectHash: fixture.project,
@@ -106,6 +124,7 @@ test('stopped polling moves Background → Done only when its tasks end', () => 
 
     const settled = context(new Map());
     settled.backgroundTaskCounts.set(SID, 1);
+    t.mock.timers.tick(BACKGROUND_GRACE_MS);
     const done = claudeRuntime.inspectActiveSession({ ...active, backgroundTasks: 1 }, settled);
     assert.equal(done.session.status, 'completed');
     assert.equal(done.session.backgroundTasks, undefined);
@@ -116,13 +135,15 @@ test('stopped polling moves Background → Done only when its tasks end', () => 
   }
 });
 
-test('a headless turn ending with background tasks stays running as Background', async () => {
+test('a headless turn ending with background tasks stays running as Background', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 9_000_000 });
   const fixture = endedSession(SID);
   try {
     for (const [counts, status, backgroundTasks] of [
       [new Map([[SID, 2]]), 'running', 2],
       [new Map(), 'completed', undefined],
     ]) {
+      t.mock.timers.tick(BACKGROUND_GRACE_MS);
       let request;
       const backgroundTaskCounts = new Map();
       await claudeRuntime.updateSessionStatus(

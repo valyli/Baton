@@ -654,6 +654,8 @@ async def get_session_threads(
             **_runtime_fields(item),
             **_thread_fields(item),
         }
+        if _background_tasks(item):
+            thread["backgroundTasks"] = _background_tasks(item)
         return thread
 
     threads = [to_thread(item) for item in ordered_items]

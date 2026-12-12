@@ -107,7 +107,7 @@ export function startWatcher(config) {
   setInterval(() => {
     if (rechecking || !backgroundTaskCounts.size) return;
     rechecking = true;
-    recheckBackgroundSessions(config).finally(() => { rechecking = false; });
+    recheckBackgroundSessions(enqueue).finally(() => { rechecking = false; });
   }, BACKGROUND_RECHECK_INTERVAL).unref();
 
   if (NEEDS_POLLING) {
@@ -267,13 +267,16 @@ async function readAndSend(config, filename, sessionId, enqueue) {
 
   const lastLine = recentSessions.has(sessionId) ? (synced.get(sessionId) ?? 0) : 0;
   const parentUpdate = _subagentParents.get(sessionId) || 0;
-  if (lines.length <= lastLine && recentSessions.has(sessionId) && !parentUpdate) return;
+  const recheck = _backgroundRechecks.get(sessionId);
+  _backgroundRechecks.delete(sessionId);
+  if (lines.length <= lastLine && recentSessions.has(sessionId) && !parentUpdate && !recheck) return;
 
   const metadata = getSessionMetadata(filePath, { includeFirstPromptLine: true });
   if (!metadata.preview && _subagentParents.has(sessionId)) metadata.preview = 'New session';
   const daemonMeta = metadata.preview ? null : getDaemonSessions().get(sessionId);
   if (shouldSkipClaudeSession(metadata.preview, daemonMeta)) {
     synced.delete(sessionId);
+    backgroundTaskCounts.delete(sessionId);
     return;
   }
   let lastParsedLine = lastLine;
@@ -328,7 +331,7 @@ async function readAndSend(config, filename, sessionId, enqueue) {
   const forceActivity = !!parentUpdate
     || (gotActivity && activitySyncDue(_lastActivitySyncAt, sessionId));
   // Sync metadata on lifecycle/title changes, plus throttled message activity.
-  if (!recentSessions.has(sessionId) || parentUpdate
+  if (!recentSessions.has(sessionId) || parentUpdate || recheck
     || (lastParsedLine > lastLine && (lastStatus || gotNewTitle || forceActivity))) {
     // Pool-owned → status comes from headless lifecycle events (updateSessionStatus carries
     // isAgent), not jsonl/daemon. Title metadata can still pass through while the pool
@@ -338,7 +341,7 @@ async function readAndSend(config, filename, sessionId, enqueue) {
       synced.set(sessionId, lastParsedLine);
       return;
     }
-    const current = currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned);
+    const current = currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned, recheck?.runningInfo);
     await postSessionMeta(
       config,
       filePath,
@@ -350,31 +353,42 @@ async function readAndSend(config, filename, sessionId, enqueue) {
       current.detail,
       forceActivity,
       metadata,
+      current.backgroundTasks,
     );
   }
   synced.set(sessionId, lastParsedLine);
   if (_subagentParents.get(sessionId) === parentUpdate) _subagentParents.delete(sessionId);
 }
 
-function currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned) {
+function currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned, runningInfo = null) {
   // Agent identity is permanent — never downgrade (a false isAgent put-overwrites the DDB flag).
   const dm = getDaemonSessions().get(sessionId);
   // Only roster-active agents trust daemon state; inactive agents use this jsonl update.
   const daemonActive = !poolOwned && dm && getDaemonRunningSessionIds().has(sessionId);
   const resolvedStatus = poolOwned ? 'running'
     : daemonActive ? dm.status
-    : (lastStatus || getSessionStatus(sessionId, filePath, getRunningInfo()));
+    : (lastStatus || getSessionStatus(sessionId, filePath, runningInfo || getRunningInfo()));
   const effective = preferPendingInteraction(
     resolvedStatus,
     pendingInteractionDetail(sessionId),
   );
+  // Like discover, a roster-active agent keeps the daemon's own state.
+  const background = poolOwned || daemonActive
+    ? { status: effective.status, backgroundTasks: 0 }
+    : withBackgroundTasks(effective.status, sessionId, runningInfo);
   const agentMeta = dm && !daemonActive ? { ...dm, agentDetail: '' } : dm;
-  return { status: effective.status, detail: effective.detail, agentMeta };
+  return { ...background, detail: effective.detail, agentMeta };
 }
 
+// sessionId → { runningInfo } for a queued Background recheck (one scan per pass).
+const _backgroundRechecks = new Map();
+
 // No transcript write marks a background task ending without a report-back turn
-// (killed, or CC exited), so re-derive Background sessions on a short timer.
-export async function recheckBackgroundSessions(config) {
+// (killed, or CC exited), so re-derive Background sessions on a short timer. The
+// recheck runs in the session's file queue, after any transcript update in flight.
+export async function recheckBackgroundSessions(enqueue) {
+  const runningInfo = getRunningInfo();
+  const queued = [];
   for (const sessionId of [...backgroundTaskCounts.keys()]) {
     if (poolOwns(sessionId)) continue; // the busy turn owns status; its end re-derives it
     const filePath = findSessionFile(sessionId);
@@ -382,22 +396,10 @@ export async function recheckBackgroundSessions(config) {
       backgroundTaskCounts.delete(sessionId);
       continue;
     }
-    const current = currentClaudeStatus(sessionId, filePath, null, false);
-    try {
-      await postSessionMeta(
-        config,
-        filePath,
-        path.relative(CLAUDE_PROJECTS, filePath),
-        sessionId,
-        current.status,
-        current.agentMeta,
-        false,
-        current.detail,
-      );
-    } catch (error) {
-      console.error(`[background] ${sessionId.slice(0, 8)} recheck failed: ${error.message}`);
-    }
+    _backgroundRechecks.set(sessionId, { runningInfo });
+    queued.push(enqueue(path.relative(CLAUDE_PROJECTS, filePath), sessionId));
   }
+  await Promise.allSettled(queued);
 }
 
 async function readAndSendSubagent(config, filename, filePath, sessionId, enqueue) {
@@ -491,17 +493,19 @@ async function postSessionMeta(
   interactionDetail = null,
   forceActivity = false,
   metadata = getSessionMetadata(filePath),
+  backgroundTasks = 0,
 ) {
   const oldStatus = lastKnownStatus.get(sessionId);
-  const { status, backgroundTasks } = withBackgroundTasks(newStatus, sessionId);
-  newStatus = status;
   const statusChanged = newStatus !== oldStatus;
   const backgroundChanged = backgroundTasks !== (backgroundTaskCounts.get(sessionId) || 0);
   const isNew = !recentSessions.has(sessionId);
 
   // Skip empty-shell sessions even if process detection briefly marks them running.
   const preview = metadata.preview;
-  if (shouldSkipClaudeSession(preview, dm)) return;
+  if (shouldSkipClaudeSession(preview, dm)) {
+    backgroundTaskCounts.delete(sessionId);
+    return;
+  }
   if (!(statusChanged || backgroundChanged || isNew || gotNewTitle || forceActivity)) return;
 
   const stat = fs.statSync(filePath);

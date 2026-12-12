@@ -848,8 +848,8 @@ function renderAgentThreadsModal() {
       + connectorHtml(indent, ancestorOpen.slice(0, indent - 1), isLast)
       + '<span class="agent-thread-copy"><span class="agent-thread-title">'
       + '<strong>' + esc(name) + '</strong>'
-      + '<span class="badge ' + statusClass(thread.status) + '">'
-      + esc(statusLabel(thread.status)) + '</span></span>'
+      + '<span class="badge ' + statusClass(thread.status, thread.backgroundTasks) + '">'
+      + esc(statusLabel(thread.status, thread.backgroundTasks)) + '</span></span>'
       + '<span class="agent-thread-meta"><small>' + esc(metaParts.join(' · ')) + '</small>'
       + (thread.lastActive ? '<time>' + esc(timeAgo(thread.lastActive)) + '</time>' : '')
       + '</span>'

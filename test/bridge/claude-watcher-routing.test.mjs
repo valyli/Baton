@@ -362,3 +362,66 @@ test('failed realtime agent status push is retried on the next poll', async () =
   assert.equal(attempts, 2);
   resetAgentPollState();
 });
+
+test('a Background session whose tasks ended is settled by the recheck through its file queue', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'background-recheck-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, ['--input-type=module'], {
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+    encoding: 'utf8',
+    timeout: 30_000,
+    input: `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import path from 'node:path';
+      import { createServer } from 'node:http';
+      import { CLAUDE_PROJECTS } from './bridge/config.mjs';
+      import { initHttp } from './bridge/http.mjs';
+      import { createClaudeFileQueue, recheckBackgroundSessions } from './bridge/watcher.mjs';
+      import { backgroundTaskCounts, knownProjects, lastKnownStatus } from './bridge/sync.mjs';
+      const requests = [];
+      const server = createServer(async (request, response) => {
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        requests.push(JSON.parse(body));
+        response.end('{}');
+      });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const config = { server: 'http://127.0.0.1:' + server.address().port, apiKey: 'test', deviceName: 'test' };
+        initHttp(config);
+        const id = '84848484-8484-4848-8848-848484848484';
+        const filename = path.join('-bg', id + '.jsonl');
+        const file = path.join(CLAUDE_PROJECTS, filename);
+        knownProjects.add('-bg');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, [
+          { type: 'user', uuid: 'u1', entrypoint: 'cli', timestamp: '2026-12-12T00:00:00.000Z', message: { content: 'Run it in the background' } },
+          { type: 'assistant', uuid: 'a1', timestamp: '2026-12-12T00:00:01.000Z', message: { model: 'm', stop_reason: 'end_turn', content: [{ type: 'text', text: 'Started' }] } },
+        ].map(row => JSON.stringify(row)).join('\\n') + '\\n');
+        const enqueue = createClaudeFileQueue(config);
+        await enqueue(filename, id);
+        const synced = requests.length;
+        // The session was Background; its task has ended and no process holds it any more.
+        lastKnownStatus.set(id, 'running');
+        backgroundTaskCounts.set(id, 1);
+        await recheckBackgroundSessions(enqueue);
+        const settled = requests.slice(synced).find(body => body.sessions?.[0]?.id === id);
+        assert.ok(settled, 'the recheck posted the session');
+        assert.equal(settled.sessions[0].status, 'completed');
+        assert.equal(settled.sessions[0].backgroundTasks, undefined);
+        assert.deepEqual([settled.statusDelta.from, settled.statusDelta.to], ['running', 'completed']);
+        assert.equal(backgroundTaskCounts.has(id), false);
+        // Nothing left to recheck, nothing posted again.
+        const count = requests.length;
+        await recheckBackgroundSessions(enqueue);
+        assert.equal(requests.length, count);
+      } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
+    `,
+  });
+  assert.equal(result.status, 0, `${result.error || ''}\n${result.stdout}\n${result.stderr}`);
+});

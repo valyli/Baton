@@ -96,13 +96,30 @@ function heldTaskOutputs(pid, procRoot) {
   return ids;
 }
 
+// A task's process exits a moment before CC starts the turn that reports it;
+// keep the session Background that long so it does not flash Done (and alert) twice.
+export const BACKGROUND_GRACE_MS = 10_000;
+const lastSeen = new Map(); // sessionId → { backgroundTasks, at } of the last scan that found tasks
+
 // Promote an idle session with pending background tasks to running; the count
 // lets the app show it as Background rather than an active turn. A runningInfo
 // from getRunningInfo() caches one scan for a batch of sessions.
-export function withBackgroundTasks(status, sessionId, runningInfo = null) {
-  if (status !== 'completed') return { status, backgroundTasks: 0 };
+export function withBackgroundTasks(status, sessionId, runningInfo = null, now = Date.now()) {
+  if (status !== 'completed') {
+    lastSeen.delete(sessionId); // a turn (or a question) has started; its own end decides
+    return { status, backgroundTasks: 0 };
+  }
   const backgroundTasks = runningInfo
     ? (runningInfo.backgroundTasks ??= liveBackgroundTasks()).get(sessionId) || 0
     : countBackgroundTasks(sessionId);
-  return backgroundTasks > 0 ? { status: 'running', backgroundTasks } : { status, backgroundTasks: 0 };
+  if (backgroundTasks > 0) {
+    lastSeen.set(sessionId, { backgroundTasks, at: now });
+    return { status: 'running', backgroundTasks };
+  }
+  const recent = lastSeen.get(sessionId);
+  if (recent && now - recent.at < BACKGROUND_GRACE_MS) {
+    return { status: 'running', backgroundTasks: recent.backgroundTasks };
+  }
+  lastSeen.delete(sessionId);
+  return { status, backgroundTasks: 0 };
 }
