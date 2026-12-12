@@ -31,8 +31,11 @@ var directoryCache = new Map();
 var pendingDirectories = new Map();
 var preloads = { queue: new Map(), active: 0 };
 var visibilityObserver = null;
-// Set while browsing the device's home folder from the project list.
+// Set while browsing the device's home folder or filesystem root instead of the open project.
 var homeContext = null;
+// The row Go to landed on; cleared by the next navigation.
+var locatedName = '';
+var locatedScrolled = false;
 // A directory fetched this recently (usually by a visible-row preload) opens without another request.
 var FRESH_DIRECTORY_MS = 30000;
 var edgeBack = registerEdgeBackLayer({
@@ -117,6 +120,8 @@ function saveProjectFilesView(scrollTop = projectFilesContent().scrollTop) {
     device: state.appState.device,
     projectHash: filesProject()?.hash || '',
     home: !!homeContext,
+    homeName: homeContext?.name || '',
+    owner: state.appState.project?.hash || '',
     session: state.appState.session || null,
     path: currentPath,
     scrollTop: Math.max(0, scrollTop || 0),
@@ -149,16 +154,16 @@ function readProjectFilesView(anyProject) {
 }
 
 function restoreProjectFilesView() {
-  if (!state.appState.project) {
-    var home = readProjectFilesView(true);
-    homeContext = home?.home ? { hash: home.projectHash, name: '~' } : null;
-  }
-  var saved = readProjectFilesView();
-  if (!saved?.open || !!saved.home !== !!homeContext || saved.session !== (state.appState.session || null)
+  var saved = readProjectFilesView(true);
+  // Records written before Go to have no owner: a project view belongs to its own project.
+  var owner = saved ? saved.owner ?? (saved.home ? '' : saved.projectHash) : '';
+  if (!saved?.open || owner !== (state.appState.project?.hash || '')
+    || saved.session !== (state.appState.session || null)
     || state.appState.session === '__new__') {
     homeContext = null;
     return false;
   }
+  homeContext = saved.home ? { hash: saved.projectHash, name: saved.homeName || '~' } : null;
   returnToGit = !!saved.returnToGit;
   openProjectFilesPath(saved.path || '');
   return true;
@@ -190,6 +195,7 @@ function renderEntries(entries) {
   content.innerHTML = '<div class="project-file-list">'
     + entries.map(rowHtml).join('') + '</div>';
   content.querySelectorAll('.project-file-row').forEach(function (row) {
+    if (locatedName && row.dataset.name === locatedName) row.classList.add('located');
     row.addEventListener('click', function () {
       var nextPath = joinProjectPath(currentPath, row.dataset.name || '');
       if (row.dataset.type === 'directory') {
@@ -202,6 +208,12 @@ function renderEntries(entries) {
   });
   observeVisibleDirectories(content);
   content.scrollTop = scrollTop;
+  var located = !locatedScrolled && content.querySelector('.project-file-row.located');
+  if (located) {
+    locatedScrolled = true;
+    // After the caller restores the folder's remembered offset.
+    queueMicrotask(function () { located.scrollIntoView?.({ block: 'center' }); });
+  }
 }
 
 // Concurrent callers share one request; the result lands in the memory cache only.
@@ -295,15 +307,17 @@ async function loadDirectory(version, options) {
   return entries;
 }
 
-export async function openProjectFilesPath(path) {
+export async function openProjectFilesPath(path, options) {
   if (!filesProject()) return;
   rememberDirectoryScroll();
   currentPath = normalizeProjectPath(path);
+  locatedName = options?.highlight || '';
+  locatedScrolled = false;
   stopVisiblePreloads();
   var projectHash = filesProject().hash;
   var cached = cachedDirectory(projectHash, currentPath);
   var recent = readProjectFilesView();
-  var scrollTop = cached?.scrollTop
+  var scrollTop = locatedName ? 0 : cached?.scrollTop
     ?? (recent?.path === currentPath ? recent.scrollTop : 0);
   state.projectFilesOpen = true;
   saveProjectFilesView(scrollTop);
@@ -311,6 +325,7 @@ export async function openProjectFilesPath(path) {
   openProjectFilesPage({
     onBack: closeProjectFiles,
     onNavigate: openProjectFilesPath,
+    onGoto: function () { window.openGotoDialog?.(); },
     onGit: homeContext ? null : function () {
       var returning = returnToGit;
       returnToGit = false;
@@ -433,6 +448,13 @@ export function openHomeFiles(project) {
   return openProjectFilesPath(readProjectFilesView()?.path || '');
 }
 
+// Go to may switch between the project, home and filesystem-root views; null is the project.
+export function openProjectFilesAt(context, path, options) {
+  if (context?.hash !== homeContext?.hash) returnToGit = false;
+  homeContext = context || null;
+  return openProjectFilesPath(path, options);
+}
+
 export function closeProjectFiles() {
   if (!state.projectFilesOpen) return false;
   var returning = returnToGit;
@@ -476,6 +498,7 @@ Object.assign(window, {
   openHomeFiles: openHomeFiles,
   projectFilesProject: filesProject,
   openProjectFilesPath: openProjectFilesPath,
+  openProjectFilesAt: openProjectFilesAt,
   openProjectFilesFromGit: openProjectFilesFromGit,
   resumeProjectFilesFromGit: resumeProjectFilesFromGit,
   refreshProjectFiles: refreshProjectFiles,

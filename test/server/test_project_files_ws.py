@@ -116,6 +116,28 @@ def test_directory_browse_requires_a_device_but_no_project():
     assert not _valid_request({**request, "requestId": "invalid"})
 
 
+def test_locate_needs_a_device_and_passes_an_optional_project():
+    from project.files_ws import _valid_request, handle_project_files
+    request = {"operation": "locate", "requestId": REQUEST_ID, "device": "Mac", "path": "~/notes.md"}
+    assert _valid_request(request)
+    assert _valid_request({**request, "projectHash": "-work-app"})
+    assert not _valid_request({**request, "device": ""})
+    assert not _valid_request({**request, "path": "/bad\0path"})
+    assert not _valid_request({**request, "projectHash": 1})
+    delivered = []
+    args = dict(
+        role="app", connection_id="app-1", account_id="account-1", endpoint="endpoint",
+        query_connections=lambda *_: [{"connectionId": "bridge-1", "deviceName": "Mac"}],
+        post_to_connection=lambda endpoint, connection, payload: delivered.append(payload),
+        connections_table=Connections("app"),
+    )
+    handle_project_files(request, **args)
+    handle_project_files({**request, "projectHash": "-work-app"}, **args)
+    assert "projectHash" not in delivered[0]
+    assert delivered[1]["projectHash"] == "-work-app"
+    assert delivered[1]["operation"] == "locate"
+
+
 def test_directory_browse_routes_to_selected_device_and_reports_offline(monkeypatch):
     from project.files_ws import handle_project_files
     delivered = []

@@ -1,16 +1,20 @@
 import uuid
 
 
-ALLOWED_OPERATIONS = {"list", "read", "download", "browse"}
+ALLOWED_OPERATIONS = {"list", "read", "download", "browse", "locate"}
+# These resolve a path typed by the user, so they target a device and need no project.
+DEVICE_OPERATIONS = {"browse", "locate"}
 
 
 def _valid_request(body):
     if body.get("operation") not in ALLOWED_OPERATIONS:
         return False
-    if body.get("operation") == "browse":
+    if body.get("operation") in DEVICE_OPERATIONS:
         if not isinstance(body.get("device"), str) or not body["device"]:
             return False
         if not isinstance(body.get("path", ""), str) or "\0" in body.get("path", ""):
+            return False
+        if not isinstance(body.get("projectHash", ""), str):
             return False
     elif not body.get("projectHash"):
         return False
@@ -45,7 +49,7 @@ def handle_project_files(
             "path": body.get("path", ""),
             "replyConnectionId": connection_id,
         }
-        if body.get("operation") != "browse":
+        if body.get("operation") not in DEVICE_OPERATIONS or body.get("projectHash"):
             payload["projectHash"] = body["projectHash"]
         if body.get("cursor"):
             payload["cursor"] = body["cursor"]

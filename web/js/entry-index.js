@@ -22,6 +22,7 @@ import './globals.js';   // defines window.loadViewerLibs (does NOT download lib
 import './app.js';
 import './preview-prewarm.js';
 import './project/browser.js';
+import './project/goto.js';
 import './scroll-indicator.js';
 import { initMacosZoom } from './macos-zoom.js';
 import { initPageZoomShortcuts } from './page-zoom.js';

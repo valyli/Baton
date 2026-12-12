@@ -15,6 +15,8 @@ export const FILE_ICON_SVG = '<svg viewBox="0 0 24 24" fill="none"'
   + ' stroke-linejoin="round" aria-hidden="true">'
   + '<path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>';
 
+export const GOTO_PATH_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true">'
+  + '<path d="M2 12h3M19 12h3M12 2v3M12 19v3"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/></svg>';
 export const GIT_BRANCH_ICON_SVG = '<svg class="git-branch-icon"'
   + ' viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true">'
   + '<path d="M320 320c-70.6 0-128-57.4-128-128s57.4-128 128-128'

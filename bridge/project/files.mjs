@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { finished } from 'stream/promises';
 import { WS_FRAME_LIMIT } from '../config.mjs';
@@ -182,6 +183,68 @@ async function browseDirectories(message, options) {
     entries: result.entries,
     ...(result.nextCursor ? { nextCursor: result.nextCursor } : {}),
   });
+}
+
+function slashRelative(root, target) {
+  return inside(root, target) ? path.relative(root, target).split(path.sep).join('/') : undefined;
+}
+
+// Names the folders a real path can be shown under: the project, home, and the filesystem root.
+function placement(realPath, projectRoot, home) {
+  const fsRoot = path.parse(realPath).root;
+  return {
+    path: realPath,
+    fsRoot,
+    rootPath: slashRelative(fsRoot, realPath),
+    ...(projectRoot && inside(projectRoot, realPath) ? { projectPath: slashRelative(projectRoot, realPath) } : {}),
+    ...(inside(home, realPath) ? { homePath: slashRelative(home, realPath) } : {}),
+  };
+}
+
+async function nearestDirectory(target) {
+  for (let current = path.dirname(target); ; current = path.dirname(current)) {
+    try {
+      const real = await fs.promises.realpath(current);
+      if ((await fs.promises.stat(real)).isDirectory()) return real;
+    } catch {}
+    if (path.dirname(current) === current) return null;
+  }
+}
+
+// Resolves a pasted path for Go to; relative paths start at the project, or at home without one.
+async function locatePath(message, options) {
+  const raw = typeof message.path === 'string' ? message.path.trim() : '';
+  if (!raw || raw.includes('\0')) throw new Error('path is required');
+  const homeDir = options.homeDir || os.homedir();
+  const home = await fs.promises.realpath(homeDir);
+  let projectRoot = '';
+  if (message.projectHash) {
+    try {
+      projectRoot = await fs.promises.realpath((options.resolveProjectRoot || projectHashToPath)(message.projectHash));
+    } catch {}
+  }
+  const target = /^~(?:$|[/\\])/.test(raw)
+    ? resolveProjectPath(raw, home)
+    : path.resolve(projectRoot || home, raw);
+  let real;
+  let stat;
+  try {
+    real = await fs.promises.realpath(target);
+    stat = await fs.promises.stat(real);
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    const nearest = await nearestDirectory(target);
+    options.send(responseBase(message, {
+      ok: true, exists: false, target, home,
+      ...(nearest ? { nearest: placement(nearest, projectRoot, home) } : {}),
+    }));
+    return;
+  }
+  options.send(responseBase(message, {
+    ok: true, exists: true, target, home,
+    type: stat.isDirectory() ? 'directory' : 'file',
+    ...placement(real, projectRoot, home),
+  }));
 }
 
 async function uploadVideo(absPath, key, size, postFn) {
@@ -370,6 +433,10 @@ export async function handleProjectFilesMessage(message, options = {}) {
   try {
     if (operation === 'browse') {
       await browseDirectories(message, options);
+      return;
+    }
+    if (operation === 'locate') {
+      await locatePath(message, options);
       return;
     }
     const resolveProjectRoot = options.resolveProjectRoot || projectHashToPath;

@@ -408,3 +408,82 @@ test('large text uploads cannot reuse a stale file when content changes without 
     assert.equal(uploads.length, 2);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+async function locate(pathValue, { home, project, projectHash = project ? 'project' : undefined }) {
+  const sent = [];
+  await handleProjectFilesMessage({
+    action: 'project_files', requestId: REQUEST_ID, operation: 'locate', path: pathValue,
+    ...(projectHash ? { projectHash } : {}),
+  }, { homeDir: home, resolveProjectRoot: () => project, send: (payload) => sent.push(payload) });
+  return sent[0];
+}
+
+test('locate places a path under the open project, home, and the filesystem root', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'baton-locate-home-')));
+  const project = path.join(home, 'work', 'app');
+  try {
+    fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'src', 'list.ts'), 'x');
+    fs.mkdirSync(path.join(home, 'research', 'review'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'research', 'review', 'REPORT.md'), '# r');
+
+    const file = await locate(path.join(home, 'research', 'review', 'REPORT.md'), { home, project });
+    assert.equal(file.ok, true);
+    assert.equal(file.exists, true);
+    assert.equal(file.type, 'file');
+    assert.equal(file.homePath, 'research/review/REPORT.md');
+    assert.equal(file.projectPath, undefined);
+    assert.equal(file.fsRoot, path.parse(home).root);
+    assert.equal(file.rootPath, path.relative(file.fsRoot, file.path).split(path.sep).join('/'));
+
+    const relative = await locate('src/list.ts', { home, project });
+    assert.equal(relative.projectPath, 'src/list.ts');
+    assert.equal(relative.homePath, 'work/app/src/list.ts');
+
+    const tilde = await locate('~/research/review', { home, project });
+    assert.equal(tilde.type, 'directory');
+    assert.equal(tilde.homePath, 'research/review');
+
+    const withoutProject = await locate('research', { home });
+    assert.equal(withoutProject.homePath, 'research');
+
+    const outside = await locate(os.tmpdir(), { home, project });
+    assert.equal(outside.homePath, undefined);
+    assert.equal(outside.type, 'directory');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('locate reports a missing path with the nearest folder that exists', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'baton-locate-home-')));
+  try {
+    fs.mkdirSync(path.join(home, 'research'));
+    fs.writeFileSync(path.join(home, 'notes.txt'), 'x');
+    const missing = await locate('~/research/reveiw/REPORT.md', { home });
+    assert.equal(missing.ok, true);
+    assert.equal(missing.exists, false);
+    assert.equal(missing.nearest.homePath, 'research');
+    const underFile = await locate('~/notes.txt/child', { home });
+    assert.equal(underFile.exists, false);
+    assert.equal(underFile.nearest.homePath, '');
+    const empty = await locate('  ', { home });
+    assert.equal(empty.ok, false);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('locate follows symlinks to the real folder that will be listed', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'baton-locate-home-')));
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'baton-locate-outside-')));
+  try {
+    fs.symlinkSync(outside, path.join(home, 'linked'));
+    const linked = await locate('~/linked', { home });
+    assert.equal(linked.path, outside);
+    assert.equal(linked.homePath, undefined);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});

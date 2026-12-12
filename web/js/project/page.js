@@ -1,5 +1,5 @@
 import { createBreadcrumb } from '../components/breadcrumb.js';
-import { GIT_BRANCH_ICON_SVG } from '../components/icons.js';
+import { GIT_BRANCH_ICON_SVG, GOTO_PATH_ICON_SVG } from '../components/icons.js';
 
 var page = null;
 var content = null;
@@ -8,6 +8,7 @@ var breadcrumbComponent = null;
 var onBack = null;
 var onNavigate = null;
 var onGit = null;
+var onGoto = null;
 var returnFocus = null;
 
 function ensurePage() {
@@ -45,6 +46,7 @@ export function openProjectFilesPage(options) {
   onBack = options.onBack;
   onNavigate = options.onNavigate;
   onGit = options.onGit;
+  onGoto = options.onGoto;
   page.hidden = false;
   if (window.attachScrollIndicator) window.attachScrollIndicator(content);
 }
@@ -57,6 +59,7 @@ export function closeProjectFilesPage() {
   onBack = null;
   onNavigate = null;
   onGit = null;
+  onGoto = null;
   if (returnFocus && returnFocus.isConnected) {
     returnFocus.focus({ preventScroll: true });
   }
@@ -66,6 +69,16 @@ export function closeProjectFilesPage() {
 export function renderProjectFilesBreadcrumb(items) {
   ensurePage();
   breadcrumbComponent.render(items);
+  if (onGoto) {
+    var gotoButton = document.createElement('button');
+    gotoButton.type = 'button';
+    gotoButton.className = 'workspace-switch project-files-goto';
+    gotoButton.setAttribute('aria-label', 'Go to path');
+    gotoButton.title = 'Go to path';
+    gotoButton.innerHTML = GOTO_PATH_ICON_SVG + '<span class="project-files-goto-label">Go to</span>';
+    gotoButton.addEventListener('click', onGoto);
+    breadcrumb.appendChild(gotoButton);
+  }
   if (onGit) {
     var button = document.createElement('button');
     button.type = 'button';

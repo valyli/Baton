@@ -1010,6 +1010,28 @@ operations still require `projectHash`.
 
 ---
 
+#### project_files: locate
+
+Resolve a pasted path for the files page's Go to. Routed to `device` like `browse`;
+`projectHash` is optional.
+
+```json
+{ "action": "project_files", "operation": "locate", "requestId": "<UUID>", "device": "MacBook-Pro",
+  "path": "src/orders/list.ts", "projectHash": "-Users-me-work-app" }
+```
+
+`~/` paths resolve against the Bridge user's home, other relative paths against the
+project (or home without `projectHash`), absolute paths as given; symbolic links resolve
+to their real path. A found path returns `exists: true`, `type` (`file` / `directory`),
+`target`, `home`, and its placement: `path` (real path), `fsRoot` + `rootPath` (always),
+`projectPath` (inside the project) and `homePath` (inside home), each relative and
+`/`-separated. The app opens the project view, else home, else the filesystem root, all
+through the existing `list` / `read` operations. A missing path returns `exists: false`
+with `nearest`, the placement of the closest existing folder. Bridges without the
+operation answer `unsupported operation`.
+
+---
+
 #### request_file
 
 Ask the bridge to read a project file from the device's local disk and upload it to S3, so the app can view its actual content (highlighted) when the user clicks a file reference in a Read/Edit/Write tool node or an inline file link.

@@ -142,3 +142,108 @@ html.native-mobile .project-file-row {
   color: var(--text-secondary);
   font-size: 12px;
 }
+.project-file-row.located {
+  background: rgba(var(--accent-rgb), 0.16);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.project-files-goto-label {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 720px) {
+  .project-files-goto {
+    width: auto;
+    flex: 0 0 auto;
+    gap: 6px;
+    padding: 0 10px 0 8px;
+    border-radius: 14px;
+  }
+  .project-files-goto svg {
+    width: 20px;
+    height: 20px;
+  }
+  .project-files-goto-label {
+    display: inline;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+}
+.goto-box {
+  max-width: 560px;
+}
+.goto-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.goto-input-row .modal-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+.modal-btn.goto-secondary {
+  background: var(--surface-raised);
+  color: var(--text-normal);
+  border: 1px solid var(--border);
+}
+.goto-paste {
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 44px;
+}
+.goto-paste[hidden],
+.goto-nearest[hidden],
+.goto-recent[hidden] {
+  display: none;
+}
+.goto-nearest {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  margin-top: 8px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goto-recent {
+  margin-top: 16px;
+}
+.goto-recent-title {
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.goto-recent-item {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  padding: 8px 4px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-normal);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.goto-recent-item span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+.goto-recent-item:active {
+  background: var(--surface-raised);
+}
+@media (hover: hover) and (pointer: fine) {
+  .goto-recent-item:hover {
+    background: var(--surface-raised);
+  }
+}
+.goto-box[aria-busy="true"] .goto-go {
+  opacity: 0.6;
+}
