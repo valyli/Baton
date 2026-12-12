@@ -413,8 +413,9 @@
       + '<div class="recent-project-sessions" id="' + panelId + '"' + (collapsed ? ' hidden' : '') + '>' + project.sessions.map(function (s) {
         var title = s.isAgent && s.agentName ? s.agentName : attachmentPreviewText(s.preview || 'No preview');
         var detail = s.status === 'needs_input' && s.agentDetail ? '\n' + s.agentDetail : '';
-        var label = s.status === 'running' ? 'Running' : s.status === 'needs_input' ? 'Needs input' : 'Done';
-        var statusClass = s.status === 'running' ? 'running' : s.status === 'needs_input' ? 'idle' : 'stopped';
+        var background = s.status === 'running' && s.backgroundTasks > 0;
+        var label = background ? 'Background' : s.status === 'running' ? 'Running' : s.status === 'needs_input' ? 'Needs input' : 'Done';
+        var statusClass = background ? 'background' : s.status === 'running' ? 'running' : s.status === 'needs_input' ? 'idle' : 'stopped';
         var elapsed = timeAgo(s.lastActive);
         var compactElapsed = elapsed === 'just now' ? 'now' : elapsed.replace(' ago', '');
         // Server marks finished Sessions not opened since; a view whose write is still in flight hides it.
@@ -489,8 +490,9 @@
         var agentBadge = s.isAgent && !agentCount ? '<span class="badge agent">Agent</span>' : '';
         var childAgentsBadge = agentCount ? '<span class="badge agent">' + agentCount + ' agent' + (agentCount === 1 ? '' : 's') + '</span>' : '';
         var displayStatus = s.status;
-        var statusLabel = displayStatus === 'running' ? 'Running' : displayStatus === 'needs_input' ? 'Needs input' : 'Done';
-        var statusClass = displayStatus === 'running' ? 'running' : displayStatus === 'needs_input' ? 'idle' : 'stopped';
+        var background = displayStatus === 'running' && s.backgroundTasks > 0;
+        var statusLabel = background ? 'Background' : displayStatus === 'running' ? 'Running' : displayStatus === 'needs_input' ? 'Needs input' : 'Done';
+        var statusClass = background ? 'background' : displayStatus === 'running' ? 'running' : displayStatus === 'needs_input' ? 'idle' : 'stopped';
         var title = s.isAgent && s.agentName ? s.agentName : attachmentPreviewText(s.preview || 'No preview');
         var detail = s.status === 'needs_input' && s.agentDetail ? s.agentDetail : '';
         return '<div class="active-card ' + esc(statusClass) + '"'

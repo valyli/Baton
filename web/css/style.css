@@ -157,6 +157,7 @@ body.browse-view #content { overflow-y: scroll; scrollbar-gutter: stable; }
 .badge { display: inline-block; padding: 1px 6px; border-radius: 10px; font-size: 11px; font-weight: 500; }
 .badge.running { background: rgba(var(--success-rgb), 0.15); color: var(--success); border: 1px solid rgba(var(--success-rgb), 0.3); }
 .badge.idle { background: rgba(var(--warning-rgb), 0.12); color: var(--warning); border: 1px solid rgba(var(--warning-rgb), 0.25); }
+.badge.background { background: transparent; color: var(--success); border: 1px solid rgba(var(--success-rgb), 0.55); }
 .badge.stopped { background: var(--fill-neutral); color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--badge-ring); }
 .badge.completed { background: rgba(var(--accent-bright-rgb), 0.15); color: var(--accent); border: 1px solid rgba(var(--accent-bright-rgb), 0.3); }
 .badge.agent { background: rgba(136, 87, 229, 0.2); color: var(--syntax-violet); border: 1px solid rgba(136, 87, 229, 0.4); }
@@ -1319,7 +1320,7 @@ html.native-mobile .slash-description {
   transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
   overflow: hidden;
 }
-.active-card.running { border-color: var(--card-running-border); }
+.active-card.running, .active-card.background { border-color: var(--card-running-border); }
 .active-card.idle { border-color: var(--card-idle-border); }
 .active-card:active { background: var(--surface-raised); }
 @media (hover: hover) and (pointer: fine) {
@@ -1328,7 +1329,7 @@ html.native-mobile .slash-description {
     border-color: rgba(var(--accent-bright-rgb), 0.3);
     box-shadow: 0 0 12px rgba(var(--accent-bright-rgb), 0.08);
   }
-  .active-card.running:hover { border-color: var(--card-running-hover); box-shadow: 0 0 12px rgba(var(--success-rgb), 0.08); }
+  .active-card.running:hover, .active-card.background:hover { border-color: var(--card-running-hover); box-shadow: 0 0 12px rgba(var(--success-rgb), 0.08); }
   .active-card.idle:hover { border-color: var(--card-idle-hover); box-shadow: 0 0 12px rgba(var(--warning-rgb), 0.08); }
 }
 

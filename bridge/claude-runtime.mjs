@@ -29,6 +29,21 @@ import {
   parseClaudeSubagentSessionId,
 } from './claude-subagent.mjs';
 import { trackAgentSession } from './agent-counts.mjs';
+import { withBackgroundTasks } from './background-tasks.mjs';
+
+// Catalog fields: status, plus backgroundTasks while an ended turn waits on them.
+function backgroundStatus(status, nativeSessionId, runningInfo) {
+  const background = withBackgroundTasks(status, nativeSessionId, runningInfo);
+  return background.backgroundTasks
+    ? { status: background.status, backgroundTasks: background.backgroundTasks }
+    : { status: background.status };
+}
+
+export function rememberBackgroundTasks(counts, sessionId, backgroundTasks) {
+  if (!counts) return;
+  if (backgroundTasks > 0) counts.set(sessionId, backgroundTasks);
+  else counts.delete(sessionId);
+}
 
 function findClaudeSessionFile(nativeSessionId) {
   return findClaudeSubagentFile(nativeSessionId) || findSessionFile(nativeSessionId);
@@ -93,7 +108,7 @@ export function discoverClaudeSessions(options = {}) {
         size: stat.size,
         preview: metadata.preview || 'New session',
         model: metadata.model,
-        status: getSessionStatus(nativeSessionId, filePath, runningInfo),
+        ...backgroundStatus(getSessionStatus(nativeSessionId, filePath, runningInfo), nativeSessionId, runningInfo),
         _filePath: filePath,
         _lineCount: metadata.lineCount,
       };
@@ -112,6 +127,7 @@ export function discoverClaudeSessions(options = {}) {
     session.agentName = daemon.agentName;
     session.agentDetail = daemon.agentDetail;
     session.status = daemon.status;
+    delete session.backgroundTasks;
   }
 
   return {
@@ -296,6 +312,7 @@ export const claudeRuntime = defineRuntimeAdapter({
       daemonRunning: getDaemonRunningSessionIds(),
       poolOwns: context.poolOwns || (() => false),
       lastKnownStatus: context.lastKnownStatus,
+      backgroundTaskCounts: context.backgroundTaskCounts,
       findSessionFile: context.findSessionFile || findSessionFile,
     };
   },
@@ -308,10 +325,14 @@ export const claudeRuntime = defineRuntimeAdapter({
     if (!gone && ((context.daemonRunning || new Set()).has(nativeSessionId) || context.poolOwns(nativeSessionId))) {
       return null;
     }
-    const newStatus = gone
-      ? 'completed'
-      : getSessionStatus(nativeSessionId, filePath, context.runningInfo);
-    if (newStatus === active.status) return null;
+    const { status: newStatus, backgroundTasks } = gone
+      ? { status: 'completed', backgroundTasks: 0 }
+      : withBackgroundTasks(
+        getSessionStatus(nativeSessionId, filePath, context.runningInfo),
+        nativeSessionId,
+        context.runningInfo,
+      );
+    if (newStatus === active.status && backgroundTasks === (Number(active.backgroundTasks) || 0)) return null;
 
     const projectHash = normalizeProjectHash(active.projectHash || '');
     const projectName = readableProjectName(projectHash);
@@ -319,6 +340,7 @@ export const claudeRuntime = defineRuntimeAdapter({
     const metadata = gone ? null : getSessionMetadata(filePath);
     const lastActive = gone ? active.lastActive : stat.mtime.toISOString();
     context.lastKnownStatus.set(nativeSessionId, newStatus);
+    rememberBackgroundTasks(context.backgroundTaskCounts, nativeSessionId, backgroundTasks);
     const session = {
       id: nativeSessionId,
       nativeSessionId,
@@ -330,6 +352,7 @@ export const claudeRuntime = defineRuntimeAdapter({
       preview: metadata?.preview || active.preview || '',
       model: metadata?.model || '',
       status: newStatus,
+      ...(backgroundTasks ? { backgroundTasks } : {}),
     };
     if (daemon) {
       session.isAgent = true;
@@ -353,6 +376,9 @@ export const claudeRuntime = defineRuntimeAdapter({
 
   async updateSessionStatus(config, nativeSessionId, filePath, projectHash, newStatus, detail, context) {
     projectHash = normalizeProjectHash(projectHash);
+    // A headless turn ends while its background tasks keep running.
+    const background = withBackgroundTasks(newStatus, nativeSessionId, context.runningInfo);
+    newStatus = background.status;
     const previousStatus = context.lastKnownStatus.get(nativeSessionId);
     let stat;
     try { stat = fs.statSync(filePath); } catch { return; }
@@ -372,6 +398,7 @@ export const claudeRuntime = defineRuntimeAdapter({
       preview: metadata.preview || previewText(context.sentPrompt),
       model: metadata.model,
       status: newStatus,
+      ...(background.backgroundTasks ? { backgroundTasks: background.backgroundTasks } : {}),
     };
     if (daemon) {
       session.isAgent = true;
@@ -395,5 +422,6 @@ export const claudeRuntime = defineRuntimeAdapter({
       }],
     });
     context.lastKnownStatus.set(nativeSessionId, newStatus);
+    rememberBackgroundTasks(context.backgroundTaskCounts, nativeSessionId, background.backgroundTasks);
   },
 });

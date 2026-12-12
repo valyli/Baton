@@ -342,14 +342,17 @@ function attachLongPress(container, type, onLongPress) {
 }
 
 // Unified 3-state (running / needs_input / completed); legacy idle/stopped/unknown → Done.
-function statusLabel(status) {
+// Running with backgroundTasks: the turn ended but background tasks will resume it.
+function statusLabel(status, backgroundTasks) {
+  if (status === 'running' && backgroundTasks > 0) return 'Background';
   if (status === 'running') return 'Running';
   if (status === 'needs_input') return 'Needs input';
   return 'Done';
 }
 
 // needs_input reuses the amber .badge.idle style; Done reuses the grey .badge.stopped (quiet terminal state).
-function statusClass(status) {
+function statusClass(status, backgroundTasks) {
+  if (status === 'running' && backgroundTasks > 0) return 'background';
   if (status === 'running') return 'running';
   if (status === 'needs_input') return 'idle';
   return 'stopped';
@@ -1640,8 +1643,8 @@ function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
       ? '<span class="badge agent">' + agentCount + ' agent' + (agentCount === 1 ? '' : 's') + '</span>'
       : '';
     var displayStatus = s.status;
-    var sLabel = statusLabel(displayStatus);
-    var sClass = statusClass(displayStatus);
+    var sLabel = statusLabel(displayStatus, s.backgroundTasks);
+    var sClass = statusClass(displayStatus, s.backgroundTasks);
     var statusBadge = '<span class="badge ' + sClass + '">' + sLabel + '</span>';
     var runtime = sessionRuntime(s.sessionId);
     var nativeId = nativeSessionId(s.sessionId, '', runtime);

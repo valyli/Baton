@@ -79,6 +79,8 @@ class SessionItem(BaseModel):
     needsInputAgentCount: Optional[int] = None
     threadRootId: Optional[str] = None
     localIdleSec: Optional[int] = None  # Set when a turn started outside Baton ends.
+    # Claude turn ended but background tasks will resume it; sent with status "running".
+    backgroundTasks: int = 0
 
 
 class AgentCountUpdate(BaseModel):
@@ -385,6 +387,8 @@ async def sync_sessions(req: SyncSessionsRequest, raw: Request):
                 item["cliVersion"] = s.cliVersion
             if s.localIdleSec is not None:
                 item["localIdleSec"] = s.localIdleSec
+            if s.status == "running" and s.backgroundTasks > 0:
+                item["backgroundTasks"] = s.backgroundTasks
             # Only root sessions belong in outer list/active indexes. Child
             # threads stay queryable through the base-table project prefix.
             if not s.parentSessionId:

@@ -2388,3 +2388,32 @@ def test_compact_messages_placeholder_keeps_turn_sequence(monkeypatch):
             "sessionId": "codex:test",
         }),
     ]
+
+
+def test_background_tasks_are_kept_only_on_running_claude_sessions(monkeypatch):
+    sessions = FakeTable()
+    messages = FakeTable()
+    monkeypatch.setattr(bridge_sync, "_tables", lambda: (sessions, messages))
+    base = dict(runtime="claude", project="-repo", lastActive="2026-12-12T00:00:00.000Z")
+    request = bridge_sync.SyncSessionsRequest(
+        deviceName="Mac",
+        sessions=[
+            bridge_sync.SessionItem(id="bg", status="running", backgroundTasks=2, **base),
+            bridge_sync.SessionItem(id="done", status="completed", backgroundTasks=1, **base),
+            bridge_sync.SessionItem(id="busy", status="running", **base),
+        ],
+    )
+    asyncio.run(bridge_sync.sync_sessions(request, FakeRequest()))
+    by_id = {item["sessionId"]: item for item in sessions.items if item.get("sessionId")}
+    assert by_id["bg"]["backgroundTasks"] == 2
+    assert "backgroundTasks" not in by_id["done"]
+    assert "backgroundTasks" not in by_id["busy"]
+
+    background = bridge_read.session_list_entry({**by_id["bg"]})
+    assert (background["status"], background["backgroundTasks"]) == ("running", 2)
+    assert "backgroundTasks" not in bridge_read.session_list_entry({**by_id["busy"]})
+    # A child waiting on the user outranks the root's Background.
+    waiting = bridge_read.session_list_entry({**by_id["bg"], "needsInputAgentCount": 1, "activeStatus": "needs_input"})
+    assert waiting["status"] == "needs_input" and "backgroundTasks" not in waiting
+    # Stale counts on a non-running row are never shown.
+    assert "backgroundTasks" not in bridge_read.session_list_entry({**by_id["done"], "backgroundTasks": 3})

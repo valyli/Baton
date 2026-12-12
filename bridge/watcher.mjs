@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { CLAUDE_PROJECTS, CLAUDE_JOBS, VALID_TYPES, NEEDS_POLLING, AGENTS_POLL_INTERVAL_MS } from './config.mjs';
+import { CLAUDE_PROJECTS, CLAUDE_JOBS, VALID_TYPES, NEEDS_POLLING, AGENTS_POLL_INTERVAL_MS, BACKGROUND_RECHECK_INTERVAL } from './config.mjs';
 import { post, postRequired } from './http.mjs';
 import {
   synced,
@@ -17,7 +17,8 @@ import {
   pendingClaudeInterruptTurn,
 } from './live-message-registry.mjs';
 import { getSessionMetadata, readableProjectName, statusFromEntry, getSessionStatus, getRunningInfo, getDaemonSessions, getDaemonRunningSessionIds, findSessionFile, getAgentsJson, normalizeProjectHash } from './session.mjs';
-import { recentSessions, lastKnownStatus, knownProjects, reconcile } from './sync.mjs';
+import { recentSessions, lastKnownStatus, backgroundTaskCounts, knownProjects, reconcile } from './sync.mjs';
+import { withBackgroundTasks } from './background-tasks.mjs';
 import { exposeToResumePicker } from './jsonl.mjs';
 import { batonSessions, localIdleSec } from './presence.mjs';
 import {
@@ -102,6 +103,12 @@ export function exposeKnownClaudeSession(filePath, sessionId) {
 export function startWatcher(config) {
   if (!fs.existsSync(CLAUDE_PROJECTS)) return;
   const enqueue = createClaudeFileQueue(config);
+  let rechecking = false;
+  setInterval(() => {
+    if (rechecking || !backgroundTaskCounts.size) return;
+    rechecking = true;
+    recheckBackgroundSessions(config).finally(() => { rechecking = false; });
+  }, BACKGROUND_RECHECK_INTERVAL).unref();
 
   if (NEEDS_POLLING) {
     // WSL2: inotify doesn't work on /mnt/ (9P filesystem), use polling
@@ -331,33 +338,66 @@ async function readAndSend(config, filename, sessionId, enqueue) {
       synced.set(sessionId, lastParsedLine);
       return;
     }
-    // Agent identity is permanent — never downgrade (a false isAgent put-overwrites the DDB flag).
-    const dm = getDaemonSessions().get(sessionId);
-    // Only roster-active agents trust daemon state; inactive agents use this jsonl update.
-    const daemonActive = !poolOwned && dm && getDaemonRunningSessionIds().has(sessionId);
-    const resolvedStatus = poolOwned ? 'running'
-      : daemonActive ? dm.status
-      : (lastStatus || getSessionStatus(sessionId, filePath, getRunningInfo()));
-    const effective = preferPendingInteraction(
-      resolvedStatus,
-      pendingInteractionDetail(sessionId),
-    );
-    const agentMeta = dm && !daemonActive ? { ...dm, agentDetail: '' } : dm;
+    const current = currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned);
     await postSessionMeta(
       config,
       filePath,
       filename,
       sessionId,
-      effective.status,
-      agentMeta,
+      current.status,
+      current.agentMeta,
       gotNewTitle,
-      effective.detail,
+      current.detail,
       forceActivity,
       metadata,
     );
   }
   synced.set(sessionId, lastParsedLine);
   if (_subagentParents.get(sessionId) === parentUpdate) _subagentParents.delete(sessionId);
+}
+
+function currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned) {
+  // Agent identity is permanent — never downgrade (a false isAgent put-overwrites the DDB flag).
+  const dm = getDaemonSessions().get(sessionId);
+  // Only roster-active agents trust daemon state; inactive agents use this jsonl update.
+  const daemonActive = !poolOwned && dm && getDaemonRunningSessionIds().has(sessionId);
+  const resolvedStatus = poolOwned ? 'running'
+    : daemonActive ? dm.status
+    : (lastStatus || getSessionStatus(sessionId, filePath, getRunningInfo()));
+  const effective = preferPendingInteraction(
+    resolvedStatus,
+    pendingInteractionDetail(sessionId),
+  );
+  const agentMeta = dm && !daemonActive ? { ...dm, agentDetail: '' } : dm;
+  return { status: effective.status, detail: effective.detail, agentMeta };
+}
+
+// No transcript write marks a background task ending without a report-back turn
+// (killed, or CC exited), so re-derive Background sessions on a short timer.
+export async function recheckBackgroundSessions(config) {
+  for (const sessionId of [...backgroundTaskCounts.keys()]) {
+    if (poolOwns(sessionId)) continue; // the busy turn owns status; its end re-derives it
+    const filePath = findSessionFile(sessionId);
+    if (!filePath) {
+      backgroundTaskCounts.delete(sessionId);
+      continue;
+    }
+    const current = currentClaudeStatus(sessionId, filePath, null, false);
+    try {
+      await postSessionMeta(
+        config,
+        filePath,
+        path.relative(CLAUDE_PROJECTS, filePath),
+        sessionId,
+        current.status,
+        current.agentMeta,
+        false,
+        current.detail,
+      );
+    } catch (error) {
+      console.error(`[background] ${sessionId.slice(0, 8)} recheck failed: ${error.message}`);
+    }
+  }
 }
 
 async function readAndSendSubagent(config, filename, filePath, sessionId, enqueue) {
@@ -453,13 +493,16 @@ async function postSessionMeta(
   metadata = getSessionMetadata(filePath),
 ) {
   const oldStatus = lastKnownStatus.get(sessionId);
+  const { status, backgroundTasks } = withBackgroundTasks(newStatus, sessionId);
+  newStatus = status;
   const statusChanged = newStatus !== oldStatus;
+  const backgroundChanged = backgroundTasks !== (backgroundTaskCounts.get(sessionId) || 0);
   const isNew = !recentSessions.has(sessionId);
 
   // Skip empty-shell sessions even if process detection briefly marks them running.
   const preview = metadata.preview;
   if (shouldSkipClaudeSession(preview, dm)) return;
-  if (!(statusChanged || isNew || gotNewTitle || forceActivity)) return;
+  if (!(statusChanged || backgroundChanged || isNew || gotNewTitle || forceActivity)) return;
 
   const stat = fs.statSync(filePath);
   const projectHash = normalizeProjectHash(path.basename(path.dirname(filename)));
@@ -482,6 +525,7 @@ async function postSessionMeta(
     model: metadata.model,
     status: newStatus,
   };
+  if (backgroundTasks) sessionMeta.backgroundTasks = backgroundTasks;
   if (dm) {
     sessionMeta.isAgent = true;
     sessionMeta.agentName = dm.agentName;
@@ -502,6 +546,8 @@ async function postSessionMeta(
     ...(statusDelta ? { statusDelta } : {}),
   }, { signal: AbortSignal.timeout(5000) });
   lastKnownStatus.set(sessionId, newStatus);
+  if (backgroundTasks) backgroundTaskCounts.set(sessionId, backgroundTasks);
+  else backgroundTaskCounts.delete(sessionId);
   markActivitySynced(_lastActivitySyncAt, sessionId);
   recentSessions.add(sessionId);
   exposeKnownClaudeSession(filePath, sessionId);

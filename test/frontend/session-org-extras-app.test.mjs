@@ -137,6 +137,19 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
       assert.equal(item('m').querySelector('.unread-dot'), null);
     });
 
+    await context.test('a Session waiting on background tasks shows Background, not Running or Done', async () => {
+      const badge = function (id) { return item(id).querySelector('.session-badges .badge:not(.session-runtime-label)'); };
+      assert.equal(badge('m').textContent.trim(), 'Running');
+      page1[3] = { ...page1[3], backgroundTasks: 1 };
+      await openList();
+      assert.equal(badge('m').textContent.trim(), 'Background');
+      assert.ok(badge('m').classList.contains('background'));
+      assert.equal(item('m').classList.contains('unread'), false);
+      page1[3] = row('m', 4, { status: 'running' });
+      await openList();
+      assert.equal(badge('m').textContent.trim(), 'Running');
+    });
+
     await context.test('the group menu changes colour and order and stays open', async () => {
       window.openOrgGroupMenu(content.querySelector('.org-head[data-section="g:g1"] .org-menu'));
       const swatch = function (c) { return menu().querySelector('.org-color[data-color="' + c + '"]'); };

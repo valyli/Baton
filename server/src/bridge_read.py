@@ -52,6 +52,7 @@ SESSION_LIST_ATTRIBUTE_NAMES = {
     "#is_agent": "isAgent",
     "#agent_name": "agentName",
     "#agent_detail": "agentDetail",
+    "#background": "backgroundTasks",
 }
 SESSION_LIST_PROJECTION = ", ".join(SESSION_LIST_ATTRIBUTE_NAMES)
 LEGACY_SESSION_LIST_ATTRIBUTE_NAMES = {
@@ -74,6 +75,7 @@ ACTIVE_HOME_ATTRIBUTE_NAMES = {
     "#is_agent": "isAgent",
     "#agent_name": "agentName",
     "#agent_detail": "agentDetail",
+    "#background": "backgroundTasks",
     "#parent": "parentSessionId",
 }
 ACTIVE_HOME_PROJECTION = ", ".join(ACTIVE_HOME_ATTRIBUTE_NAMES)
@@ -178,6 +180,13 @@ def _public_active_status(item):
     if item.get("status") == "running" or int(item.get("runningAgentCount", 0) or 0) > 0:
         return "running"
     return "completed"
+
+
+def _background_tasks(item):
+    """Pending background tasks of a Main session whose own turn ended (shown as Background)."""
+    if item.get("status") != "running":
+        return 0
+    return max(0, int(item.get("backgroundTasks", 0) or 0))
 
 
 def _active_session_visible(item, online_devices, now=None):
@@ -388,6 +397,8 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
         }
         if include_status:
             s["status"] = _public_active_status(item)
+            if s["status"] == "running" and _background_tasks(item):
+                s["backgroundTasks"] = _background_tasks(item)
         if item.get("isAgent"):
             s["isAgent"] = True
             s["agentName"] = item.get("agentName", "")
@@ -548,6 +559,8 @@ def session_list_entry(item):
         "status": _public_active_status(item),
         "agentCount": item.get("agentCount", 0),
     }
+    if s["status"] == "running" and _background_tasks(item):
+        s["backgroundTasks"] = _background_tasks(item)
     if item.get("isAgent"):
         s["isAgent"] = True
         s["agentName"] = item.get("agentName", "")

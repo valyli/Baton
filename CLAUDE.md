@@ -213,13 +213,14 @@ template. S3 bucket / ECR repo / AWS account id are derived automatically by
   prompt (a forked Skill writes none until it finishes), the Bridge uses the prompt it sent.
 - Filters: skips empty/no-preview files, subagent sessions
 - Session `status`: **three-state** (`running`/`needs_input`/`completed`), one field, no
-  parallel `agentState`. Displayed as Running (green) / Needs input (amber) / Done (grey).
+  parallel `agentState`. Displayed as Running (green) / Needs input (amber) / Done (grey),
+  plus **Background** (green outline): `running` with `backgroundTasks > 0`.
   Three sources map into this single enum:
   - **busy pool-owned (headless)**: pool lifecycle events push status via the sync-sessions HTTP
     path — `_pool.send` → `running`; `control_request` → `needs_input`; turn `result` →
     `completed` (or `needs_input` if a control_request is still pending). `ws.mjs` `syncPoolStatus`.
-    Every turn end is `completed`, background tasks or not; each report-back turn CC starts
-    alerts again; alerts stack per session (iOS thread, Android group). A `control_request`
+    A turn end with background tasks still pending stays `running` as Background (below); each
+    report-back turn CC starts alerts again; alerts stack per session (iOS thread, Android group). A `control_request`
     outside a pool turn (a background agent, or a turn CC started itself) goes to the pool's
     `onControlRequest`, so it still reaches the app as `needs_input` instead of blocking CC forever.
   - **external CC** (terminal/VS Code, not pool-owned): `getSessionStatus()` (startup sync +
@@ -247,6 +248,18 @@ template. S3 bucket / ECR repo / AWS account id are derived automatically by
     tool output quoting them; `claudeSubagentEnded()` scans incrementally; the watcher rechecks active children when that notification is appended. `inspectActiveSession()`
     re-derives the counts on every `checkStopped` pass and sends them, because `sync-sessions`
     treats missing counts as "unchanged".
+  - **Background** (`bridge/background-tasks.mjs`, Linux only): a Claude status that resolves to
+    `completed` while descendants of the session's live CC process (its `sessions/<pid>.json`,
+    same `procStart`) still hold a `.../tasks/<taskId>.output` fd is sent as `running` with
+    `backgroundTasks: N` (distinct task ids). CC ends its turn while the task runs and resumes the
+    session with a `<task-notification>`; so Done (and its push + unread dot) only comes after that
+    report-back turn ends, or once the task is killed. Applied in discover, `checkStopped`
+    (`inspectActiveSession`), the watcher (`postSessionMeta`) and pool turn ends; one /proc scan is
+    cached on `runningInfo`. `sync.backgroundTaskCounts` holds the Background sessions and the
+    watcher rechecks them every 30s (`BACKGROUND_RECHECK_INTERVAL`), since a task ending writes
+    nothing to the jsonl. The server keeps `backgroundTasks` only on `running` rows and reads it
+    back only when the public status is `running`. A long-lived background process (a dev server)
+    keeps the session Background until it exits.
   - `getRunningInfo()`: `ps aux` + `--resume` arg extraction → exact session ID + project cwd
     (used by external detection). VS Code CC (no `--resume`) → project-level + mtime>5min → completed.
   - Legacy `idle`/`stopped` values in old DDB rows are normalized to `completed`/Done by the
@@ -568,6 +581,9 @@ Replaced the old tmux send-keys approach (deleted in Phase 2E). Full design: `do
   or pool turn in flight, or agent `working`)
 - `needs_input` → **Needs input** (amber, reuses `.badge.idle`): the ball is in the user's court
   (pool `control_request`, agent `blocked`, or terminal `AskUserQuestion`/`ExitPlanMode`).
+- `running` + `backgroundTasks` → **Background** (green outline, `.badge.background`): the turn
+  ended but background tasks will report back; counts as running everywhere (no Done push, no
+  unread dot).
 - `completed` → **Done** (grey, reuses `.badge.stopped`): turn finished / no process / stale.
   Also the fallback for legacy `idle`/`stopped`/unknown values.
 - Homepage: Active Sessions = running + needs_input (regular + agent); Completed Sessions =

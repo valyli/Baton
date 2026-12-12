@@ -17,6 +17,9 @@ export const recentSessions = new Set();
 // Cache of last-known status per sessionId for periodic stopped detection
 export const lastKnownStatus = new Map();
 
+// Idle sessions shown as Background: sessionId → pending background task count.
+export const backgroundTaskCounts = new Map();
+
 // Seeded project hashes keep the watcher from reconciling existing projects.
 export const knownProjects = new Set();
 
@@ -123,6 +126,8 @@ export async function syncSessions(config, opts = {}) {
     const sessionKey = storageSessionId(session.runtime, session.nativeSessionId);
     recentSessions.add(sessionKey);
     lastKnownStatus.set(sessionKey, session.status);
+    if (session.backgroundTasks > 0) backgroundTaskCounts.set(sessionKey, session.backgroundTasks);
+    else backgroundTaskCounts.delete(sessionKey);
     knownProjects.add(session.project);
   }
 
@@ -257,6 +262,7 @@ export async function updateSessionStatus(
     detail,
     {
       lastKnownStatus,
+      backgroundTaskCounts,
       postFn: postRequired,
       ...options,
     },
@@ -281,6 +287,7 @@ export async function checkStopped(config) {
     if (!statusContexts.has(adapter.runtime)) {
       statusContexts.set(adapter.runtime, adapter.createStatusContext({
         lastKnownStatus,
+        backgroundTaskCounts,
         poolOwns,
       }));
     }
