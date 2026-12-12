@@ -150,14 +150,15 @@ html.native-mobile .project-file-row {
   display: none;
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 720px) {
-  .project-files-goto {
+  .workspace-switch.project-files-goto {
     width: auto;
     flex: 0 0 auto;
     gap: 6px;
     padding: 0 10px 0 8px;
     border-radius: 14px;
   }
-  .project-files-goto svg {
+  .workspace-switch.project-files-goto svg {
+    flex: 0 0 auto;
     width: 20px;
     height: 20px;
   }
