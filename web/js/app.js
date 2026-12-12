@@ -1848,7 +1848,11 @@ function openOrgGroupMenu(button) {
     position: function () {
       var groups = (peekSessionOrg(device, projectHash) || { groups: [] }).groups;
       var index = groups.findIndex(function (g) { return g.id === id; });
-      return index < 0 ? null : { color: groupColor(groups[index]), index: index, total: groups.length };
+      return index < 0 ? null : {
+        color: groupColor(groups[index]),
+        index: index,
+        groups: groups.map(function (g) { return { id: g.id, name: g.name, color: groupColor(g) }; }),
+      };
     },
     onRename: function (name) { return applySessionOrg('rename_group', { groupId: id, name: name }); },
     onDelete: function () { return applySessionOrg('delete_group', { groupId: id }); },
