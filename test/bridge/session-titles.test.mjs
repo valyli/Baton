@@ -49,7 +49,7 @@ function fakeSpawn({ stdout = '', stderr = '', code = 0 } = {}) {
 }
 
 function titler(overrides = {}) {
-  const events = { notified: [], reported: [], generated: [] };
+  const events = { notified: [], reported: [], generated: [], timers: [] };
   let clock = 1_000_000_000_000;
   const instance = new SessionTitler({
     generate: async (source, options) => {
@@ -61,7 +61,7 @@ function titler(overrides = {}) {
     report: (status) => events.reported.push(status),
     log: { log() {}, error() {} },
     now: () => clock,
-    setTimer: () => null, // tests drive drain() by hand
+    setTimer: (fn, ms) => { events.timers.push(ms); return null; }, // tests drive drain() by hand
   });
   return { instance, events, advance: (ms) => { clock += ms; }, now: () => clock };
 }
@@ -218,6 +218,7 @@ test('failures back off, are reported once, and clear when titles work again', a
   assert.equal(events.generated.length, 2);
   assert.equal(events.reported.length, 1, 'same error is not reported again');
   assert.equal(instance.status().failures, 2);
+  assert.ok(events.timers.at(-1) <= 60_000, 'a failing titler rereads settings at least once a minute');
   model = ''; // user fixed titleModel: retry immediately
   await instance.drain();
   assert.equal(getAutoTitle('s1'), 'Recovered');

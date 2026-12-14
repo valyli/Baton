@@ -18,6 +18,7 @@ const TITLE_CHARS = 60;
 const GENERATE_TIMEOUT_MS = 90_000;
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 5 * 60_000;
+const SETTINGS_POLL_MS = 60_000; // while failing, notice a fixed titleModel within a minute
 const BACKFILL_GAP_MS = 2_000;
 const SETTLED_MS = 20_000; // no reply text yet: title once the file stops changing
 const MAX_EMPTY_RESULTS = 3;
@@ -205,7 +206,8 @@ export class SessionTitler {
 
   schedule(delay = 0) {
     if (this.running || this.timer || !this.pending.size) return;
-    const wait = Math.max(delay, this.retryAt - this.now(), 0);
+    let wait = Math.max(delay, this.retryAt - this.now(), 0);
+    if (this.failure) wait = Math.min(wait, SETTINGS_POLL_MS);
     this.timer = this.setTimer(() => { this.timer = null; this.drain(); }, wait);
     this.timer?.unref?.();
   }

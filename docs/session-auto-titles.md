@@ -47,8 +47,8 @@ connection. An open Session takes it only if it is not showing a rename.
 ## Failures
 
 A failed call (bad `titleModel`, no login, timeout) leaves the first prompt as the name. The
-session stays queued and the Bridge retries after 1, 2, 4 minutes, then every 5 minutes; changing
-`titleModel` retries at once. A new error is logged and sent to `POST /api/bridge/title-status`
+session stays queued and the Bridge retries after 1, 2, 4 minutes, then every 5 minutes. While
+failing it rereads config.json every minute, so a changed `titleModel` is retried within a minute. A new error is logged and sent to `POST /api/bridge/title-status`
 (`{ deviceName, ok: false, error, failures, since }`), stored on the `DEV#` row as `titleStatus`
 and returned by `GET /api/bridge/devices`. Settings → Session titles shows it per device. The
 first success sends `{ ok: true }`, which clears it. Full catalog syncs carry the current status
