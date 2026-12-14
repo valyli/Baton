@@ -22,6 +22,8 @@ test('Settings shows one line per device whose titles are failing', () => {
   const [line] = titleStatusLines([{ deviceName: 'mac', deviceDisplayName: 'MacBook',
     titleStatus: { error: 'API Error: model is invalid', failures: 3, since: '' } }]);
   assert.match(line, /^MacBook: titles failing — API Error: model is invalid\./);
+  const [ended] = titleStatusLines([{ deviceName: 'pc', titleStatus: { error: 'Pick a different model.' } }]);
+  assert.match(ended, /Pick a different model\. Sessions keep/);
 });
 
 test('a Bridge auto title renames the list row and open Session, but never beats a rename', async context => {

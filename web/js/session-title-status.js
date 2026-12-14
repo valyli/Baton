@@ -3,7 +3,8 @@ export function titleStatusLines(devices) {
   return (devices || []).filter(d => d.titleStatus).map(d => {
     const since = d.titleStatus.since ? new Date(d.titleStatus.since).toLocaleString() : '';
     return (d.deviceDisplayName || d.deviceName) + ': titles failing'
-      + (since ? ' since ' + since : '') + ' — ' + (d.titleStatus.error || 'unknown error')
+      + (since ? ' since ' + since : '') + ' — '
+      + (d.titleStatus.error || 'unknown error').replace(/[\s.。]+$/, '')
       + '. Sessions keep their first message as the name until this is fixed.';
   });
 }
