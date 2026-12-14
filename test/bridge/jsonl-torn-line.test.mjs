@@ -65,6 +65,7 @@ test('the watcher and a full resync read past a cut-off line in the middle of a 
       import { extractClaudeMessages, synced } from './bridge/extract.mjs';
       import { createClaudeFileQueue } from './bridge/watcher.mjs';
       import { knownProjects, recentSessions } from './bridge/sync.mjs';
+      import { claudeRuntime } from './bridge/claude-runtime.mjs';
       const requests = [];
       const server = createServer(async (request, response) => {
         let body = '';
@@ -106,6 +107,23 @@ test('the watcher and a full resync read past a cut-off line in the middle of a 
         const full = await extractClaudeMessages(file, id, { startLine: 0, watermarks: new Map() });
         assert.deepEqual(full.messages.map(m => m.uuid), ['u1', 'a1', 'u2', 'a2', 'u3', 'a3']);
         assert.equal(full.nextLine, 6);
+
+        // Bridge start: a Session stuck behind such a line (or written while the Bridge was down)
+        // catches up from its watermark instead of waiting for a write that never comes.
+        const session = { runtime: 'claude', nativeSessionId: id, _filePath: file, _lineCount: 7 };
+        const watermarks = new Map([[id, 2]]);
+        const context = { storageSessionId: id, watermarks, uploader: async (sid, messages) => startup.push(...messages.map(m => m.uuid)) };
+        const startup = [];
+        assert.equal(claudeRuntime.shouldSkipInitial(session, context), false);
+        await claudeRuntime.syncInitialMessages(session, context);
+        assert.deepEqual(startup, ['u2', 'a2', 'u3', 'a3']);
+        assert.equal(watermarks.get(id), 6);
+        // Caught up to the half-written last line: next start still checks it, uploads nothing new.
+        startup.length = 0;
+        await claudeRuntime.syncInitialMessages(session, context);
+        assert.deepEqual(startup, []);
+        assert.equal(claudeRuntime.shouldSkipInitial({ ...session, _lineCount: 6 }, context), true);
+        assert.equal(claudeRuntime.shouldSkipInitial({ ...session, _lineCount: undefined }, context), true);
       } finally {
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));
