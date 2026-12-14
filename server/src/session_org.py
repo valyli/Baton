@@ -268,7 +268,8 @@ def _pinned_rows(table, account_id, device, project, marks, days):
     sids = [sid for sid, m in marks.items() if m.get("g") or (days and m.get("u", 0) > cutoff)]
     rows = _session_rows(table, account_id, device, project, sids,
                          bridge_read.LEGACY_SESSION_LIST_PROJECTION, bridge_read.LEGACY_SESSION_LIST_ATTRIBUTE_NAMES)
-    return [bridge_read.session_list_entry(row) for row in rows if not row.get("parentSessionId")]
+    detached = bridge_read.show_detached(account_id, device, rows)
+    return [bridge_read.session_list_entry(row, detached) for row in rows if not row.get("parentSessionId")]
 
 
 def _last_active(table, account_id, device, project, sids):

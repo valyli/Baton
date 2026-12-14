@@ -76,22 +76,26 @@ function publicSession(session) {
   return item;
 }
 
+// Returns the sessions whose batch the server accepted.
 export async function uploadCatalog(config, sessions, aggregates, catalogComplete, postFn = post) {
   // ~350-800 bytes per session, 5000 is safely under Lambda's 6MB request limit.
   const BATCH = 5000;
+  const accepted = [];
   for (let i = 0; i < sessions.length; i += BATCH) {
+    const batch = sessions.slice(i, i + BATCH);
     const body = {
       deviceName: config.deviceName,
       deviceDisplayName: config.deviceDisplayName || config.deviceName,
       os: process.platform,
-      sessions: sessions.slice(i, i + BATCH).map(publicSession),
+      sessions: batch.map(publicSession),
       catalogComplete,
     };
     if (i === 0) {
       body.device = aggregates.deviceAggregate;
       body.projects = aggregates.projectAggregates;
     }
-    await postFn('/api/bridge/sync-sessions', body);
+    const response = await postFn('/api/bridge/sync-sessions', body);
+    if (response?.ok) accepted.push(...batch);
   }
   if (sessions.length === 0) {
     const body = {
@@ -105,6 +109,7 @@ export async function uploadCatalog(config, sessions, aggregates, catalogComplet
     body.projects = aggregates.projectAggregates;
     await postFn('/api/bridge/sync-sessions', body);
   }
+  return accepted;
 }
 
 export async function syncSessions(config, opts = {}) {
@@ -133,14 +138,16 @@ export async function syncSessions(config, opts = {}) {
     lastKnownStatus.set(sessionKey, session.status);
     if (session.backgroundTasks > 0) backgroundTaskCounts.set(sessionKey, session.backgroundTasks);
     else backgroundTaskCounts.delete(sessionKey);
-    if (session.runtime === 'claude' && !session.parentSessionId) rememberDetachedJobs(sessionKey, session);
     knownProjects.add(session.project);
   }
 
   if (!catalogComplete) {
     console.error('[sync] discovery incomplete; server will preserve existing DEV/PROJ aggregates');
   }
-  await uploadCatalog(config, sessions, aggregates, catalogComplete, postFn);
+  const accepted = await uploadCatalog(config, sessions, aggregates, catalogComplete, postFn);
+  for (const session of accepted) {
+    if (session.runtime === 'claude' && !session.parentSessionId) rememberDetachedJobs(session.nativeSessionId, session);
+  }
 
   const { runningCount, idleCount: needsInputCount } = aggregates.deviceAggregate;
   const runtimeCounts = catalogs
@@ -307,11 +314,16 @@ export async function checkStopped(config) {
   }
 
   if (updates.length > 0) {
-    await post('/api/bridge/sync-sessions', {
+    const response = await post('/api/bridge/sync-sessions', {
       deviceName: config.deviceName,
       os: process.platform,
       sessions: updates.map(publicSession),
       statusDeltas,
     });
+    if (response?.ok) {
+      for (const session of updates) {
+        if (session.runtime === 'claude' && !session.parentSessionId) rememberDetachedJobs(session.nativeSessionId, session);
+      }
+    }
   }
 }

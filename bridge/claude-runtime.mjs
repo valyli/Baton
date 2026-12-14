@@ -359,7 +359,6 @@ export const claudeRuntime = defineRuntimeAdapter({
       ...(backgroundTasks ? { backgroundTasks } : {}),
     };
     withDetachedJobs(session);
-    rememberDetachedJobs(nativeSessionId, session);
     if (daemon) {
       session.isAgent = true;
       session.agentName = daemon.agentName;

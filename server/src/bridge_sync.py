@@ -461,10 +461,10 @@ async def sync_sessions(req: SyncSessionsRequest, raw: Request):
             if s.detachedJobs and not s.parentSessionId:
                 # Truncated rather than rejected: one odd row must not fail a catalog batch.
                 item["detachedJobs"] = [
-                    {"pid": job.pid, "cmd": job.cmd[:300], "startedAt": job.startedAt[:40]}
+                    {"pid": min(max(job.pid, 0), 2**31 - 1), "cmd": job.cmd[:300], "startedAt": job.startedAt[:40]}
                     for job in s.detachedJobs[:DETACHED_JOB_LIMIT]
                 ]
-                item["detachedJobCount"] = max(s.detachedJobCount, len(s.detachedJobs))
+                item["detachedJobCount"] = min(max(s.detachedJobCount, len(s.detachedJobs)), 100_000)
             # Only root sessions belong in outer list/active indexes. Child
             # threads stay queryable through the base-table project prefix.
             if not s.parentSessionId:

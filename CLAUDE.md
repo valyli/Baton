@@ -270,14 +270,19 @@ template. S3 bucket / ECR repo / AWS account id are derived automatically by
   - **Detached jobs** (`bridge/detached-jobs.mjs`, Linux only, REQ-0294): a command the agent
     detached with `nohup`/`setsid`/`disown` is reparented away from CC, so Background cannot see it
     and nothing reports it back. CC sets `CLAUDE_CODE_SESSION_ID` on every command and the variable
-    survives detaching: a process carrying it with no live CC process (or other carrier) above it
-    is that session's detached job; only the topmost counts. It does **not** change status (daemons
+    survives detaching: a process carrying it with no live CC process, other carrier or `claude`
+    process above it is that session's detached job; only the topmost counts. Only own-uid
+    processes are read (environ cached per pid+start time), and secrets in the shown command
+    (`--token x`, `KEY=…`, Bearer, URL passwords, AKIA/sk-/ghp_ keys) are masked as `***`. It does **not** change status (daemons
     such as an adb server would keep a session from ever showing Done); rows carry
     `detachedJobs` (first 5: pid, shortened cmd, startedAt) + `detachedJobCount`, shown as an
     "N detached" badge and, in the Session list, a second line "Detached: <cmd> · <run time>".
     Every Claude root session post carries the fields, because `sync-sessions` replaces rows
-    whole; the watcher rescans every 30s (5s cache) and resyncs sessions whose pid list changed.
-    The server stores them on any status (roots only) and returns them in list/home rows.
+    whole; the watcher's 30s timer rescans, posts in between reuse that scan, and sessions whose
+    pid list changed are resynced (an older Session whose history was never synced gets a
+    metadata-only post, so its transcript is not replayed). A list is remembered only after its post succeeded. The server
+    stores them on any status (roots only) and returns them in list/home rows only while that
+    device's Bridge is connected (nobody else clears them; looked up only when a row has a list).
   - `getRunningInfo()`: `ps aux` + `--resume` arg extraction → exact session ID + project cwd
     (used by external detection). VS Code CC (no `--resume`) → project-level + mtime>5min → completed.
   - Legacy `idle`/`stopped` values in old DDB rows are normalized to `completed`/Done by the

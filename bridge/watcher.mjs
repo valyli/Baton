@@ -25,6 +25,7 @@ import {
   detachedJobsSnapshot,
   detachedSignature,
   detachedSignatures,
+  refreshDetachedJobs,
   rememberDetachedJobs,
   withDetachedJobs,
 } from './detached-jobs.mjs';
@@ -123,7 +124,7 @@ export function startWatcher(config) {
   setInterval(() => {
     if (checkingDetached) return;
     checkingDetached = true;
-    recheckDetachedJobs(enqueue)
+    recheckDetachedJobs(enqueue, refreshDetachedJobs())
       .catch((error) => console.error(`[watcher] detached jobs: ${error.message}`))
       .finally(() => { checkingDetached = false; });
   }, BACKGROUND_RECHECK_INTERVAL).unref();
@@ -298,6 +299,14 @@ async function readAndSend(config, filename, sessionId, enqueue) {
     rememberDetachedJobs(sessionId, detachedJobFields(sessionId, detachedJobsSnapshot()));
     return;
   }
+  // Only live and last-24h Sessions sync history at startup. A detached-job recheck of an
+  // older one posts the metadata only and leaves its history to the next real update.
+  if (recheck?.detachedOnly && recentSessions.has(sessionId) && !synced.has(sessionId) && !parentUpdate) {
+    const current = currentClaudeStatus(sessionId, filePath, null, poolOwns(sessionId), recheck.runningInfo);
+    await postSessionMeta(config, filePath, filename, sessionId, current.status, current.agentMeta,
+      false, current.detail, false, metadata, current.backgroundTasks);
+    return;
+  }
   let lastParsedLine = lastLine;
   let gotNewTitle = false;
   let gotActivity = false;
@@ -436,7 +445,7 @@ export async function recheckDetachedJobs(enqueue, jobs = detachedJobsSnapshot()
       rememberDetachedJobs(sessionId, detachedJobFields(sessionId, jobs));
       continue;
     }
-    _backgroundRechecks.set(sessionId, { runningInfo });
+    _backgroundRechecks.set(sessionId, { runningInfo, detachedOnly: true });
     queued.push(enqueue(path.relative(CLAUDE_PROJECTS, filePath), sessionId));
   }
   await Promise.allSettled(queued);

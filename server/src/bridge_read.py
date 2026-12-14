@@ -194,8 +194,11 @@ def _background_tasks(item):
     return max(0, int(item.get("backgroundTasks", 0) or 0))
 
 
-def _detached_fields(item):
-    """Detached commands of a session, any status (badge only; status is unchanged)."""
+def _detached_fields(item, online_devices=None):
+    """Detached commands of a session, any status (badge only; status is unchanged).
+    Only the Bridge keeps the list current, so it is hidden while that device is offline."""
+    if online_devices is not None and item.get("deviceName", "") not in online_devices:
+        return {}
     jobs = [
         {"pid": int(job.get("pid", 0) or 0), "cmd": job.get("cmd", ""), "startedAt": job.get("startedAt", "")}
         for job in item.get("detachedJobs") or []
@@ -414,7 +417,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
             "projectName": pn.rsplit("/", 1)[-1] if "/" in pn else pn,
             "lastActive": item.get("lastActive", ""),
             "agentCount": item.get("agentCount", 0),
-            **_detached_fields(item),
+            **_detached_fields(item, online_devices),
         }
         if include_status:
             s["status"] = _public_active_status(item)
@@ -576,7 +579,25 @@ async def get_projects(
     return result
 
 
-def session_list_entry(item):
+def device_online(account_id, device):
+    """False only when the connections table says this device's Bridge is not connected."""
+    if _connections_table is None:
+        return True
+    try:
+        from bridge_ws import _query_connections
+        rows = _query_connections(account_id, "bridge", table=_connections_table, device=device)
+        return any(row.get("deviceName") == device for row in rows)
+    except Exception:
+        return True
+
+
+def show_detached(account_id, device, items):
+    """Only that device's Bridge clears a detached list, so hide it while the Bridge is
+    offline. Looked up only when a row has one."""
+    return any(item.get("detachedJobs") for item in items) and device_online(account_id, device)
+
+
+def session_list_entry(item, detached=True):
     s = {
         "sessionId": item.get("sessionId", ""),
         "preview": item.get("preview", ""),
@@ -585,7 +606,7 @@ def session_list_entry(item):
         "model": item.get("model", ""),
         "status": _public_active_status(item),
         "agentCount": item.get("agentCount", 0),
-        **_detached_fields(item),
+        **(_detached_fields(item) if detached else {}),
     }
     if s["status"] == "running" and _background_tasks(item):
         s["backgroundTasks"] = _background_tasks(item)
@@ -630,7 +651,8 @@ async def get_sessions(
         )
     items = [item for item in items if not item.get("parentSessionId")]
 
-    sessions = [session_list_entry(item) for item in items]
+    detached = show_detached(account_id, device, items)
+    sessions = [session_list_entry(item, detached) for item in items]
     sessions.sort(key=lambda x: (x["lastActive"], x["sessionId"]), reverse=True)
     result = {"sessions": sessions}
     if limit is not None:

@@ -184,6 +184,19 @@ test('catalog batching sends authoritative aggregates only in the first request'
   assert.equal(requests[0].body.sessions[0]._filePath, undefined);
 });
 
+test('catalog upload returns only the sessions of accepted batches', async () => {
+  const sessions = Array.from({ length: 5001 }, (_, index) => session(index));
+  let call = 0;
+  const accepted = await uploadCatalog(
+    { deviceName: 'Mac' },
+    sessions,
+    buildCatalogAggregates(sessions),
+    true,
+    async () => (call++ === 0 ? { ok: false } : { ok: true }),
+  );
+  assert.deepEqual(accepted, sessions.slice(5000));
+});
+
 test('incomplete discovery sends candidate aggregates for server-side bootstrap', async () => {
   const requests = [];
   await uploadCatalog(

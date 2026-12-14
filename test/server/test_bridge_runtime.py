@@ -2425,10 +2425,12 @@ def test_detached_jobs_are_kept_on_any_status_and_truncated(monkeypatch):
     monkeypatch.setattr(bridge_sync, "_tables", lambda: (sessions, messages))
     base = dict(runtime="claude", project="-repo", lastActive="2026-12-14T00:00:00.000Z")
     jobs = [{"pid": 100 + index, "cmd": "x" * 400, "startedAt": "2026-12-14T00:00:00.000Z"} for index in range(7)]
+    jobs[1]["pid"] = 2**40
     request = bridge_sync.SyncSessionsRequest(
         deviceName="Mac",
         sessions=[
             bridge_sync.SessionItem(id="done", status="completed", detachedJobs=jobs, detachedJobCount=7, **base),
+            bridge_sync.SessionItem(id="huge", status="completed", detachedJobs=jobs[:1], detachedJobCount=10**40, **base),
             bridge_sync.SessionItem(id="plain", status="completed", **base),
             bridge_sync.SessionItem(
                 id="done::agent", status="running", parentSessionId="done", detachedJobs=jobs[:1], **base,
@@ -2441,6 +2443,8 @@ def test_detached_jobs_are_kept_on_any_status_and_truncated(monkeypatch):
     assert stored["status"] == "completed" and stored["activeStatus"].startswith("done#")
     assert len(stored["detachedJobs"]) == 5 and stored["detachedJobCount"] == 7
     assert len(stored["detachedJobs"][0]["cmd"]) == 300
+    assert stored["detachedJobs"][1]["pid"] == 2**31 - 1
+    assert by_id["huge"]["detachedJobCount"] == 100_000
     assert "detachedJobs" not in by_id["plain"]
     assert "detachedJobs" not in by_id["done::agent"]
 
@@ -2448,5 +2452,25 @@ def test_detached_jobs_are_kept_on_any_status_and_truncated(monkeypatch):
     assert entry["status"] == "completed"
     assert entry["detachedJobCount"] == 7 and entry["detachedJobs"][0]["pid"] == 100
     assert "detachedJobs" not in bridge_read.session_list_entry({**by_id["plain"]})
+    # Only the Bridge clears the list, so it is hidden while that device is offline.
+    assert "detachedJobs" not in bridge_read.session_list_entry({**stored}, detached=False)
+    assert bridge_read._detached_fields({**stored, "deviceName": "Mac"}, {"Mac"})["detachedJobCount"] == 7
+    assert bridge_read._detached_fields({**stored, "deviceName": "Mac"}, {"PC"}) == {}
+    assert bridge_read._detached_fields({**stored, "deviceName": "Mac"}, None)["detachedJobCount"] == 7
+    import bridge_ws
+    lookups = []
+    def connections(account, role, table=None, device=""):
+        lookups.append(device)
+        return [{"deviceName": "PC"}]  # the account-wide fallback can list other devices
+    monkeypatch.setattr(bridge_read, "_connections_table", object())
+    monkeypatch.setattr(bridge_ws, "_query_connections", connections)
+    assert not bridge_read.show_detached("a", "Mac", [stored]) and bridge_read.show_detached("a", "PC", [stored])
+    assert lookups == ["Mac", "PC"]
+    # No row has a list: no lookup.
+    assert not bridge_read.show_detached("a", "Mac", [by_id["plain"]]) and lookups == ["Mac", "PC"]
+    def broken(*args, **kwargs):
+        raise RuntimeError("table unavailable")
+    monkeypatch.setattr(bridge_ws, "_query_connections", broken)
+    assert bridge_read.show_detached("a", "Mac", [stored])
     assert {"#detached", "#detached_count"} <= set(bridge_read.SESSION_LIST_ATTRIBUTE_NAMES)
     assert {"#detached", "#detached_count"} <= set(bridge_read.ACTIVE_HOME_ATTRIBUTE_NAMES)
