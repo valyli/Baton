@@ -53,6 +53,8 @@ SESSION_LIST_ATTRIBUTE_NAMES = {
     "#agent_name": "agentName",
     "#agent_detail": "agentDetail",
     "#background": "backgroundTasks",
+    "#detached": "detachedJobs",
+    "#detached_count": "detachedJobCount",
 }
 SESSION_LIST_PROJECTION = ", ".join(SESSION_LIST_ATTRIBUTE_NAMES)
 LEGACY_SESSION_LIST_ATTRIBUTE_NAMES = {
@@ -76,6 +78,8 @@ ACTIVE_HOME_ATTRIBUTE_NAMES = {
     "#agent_name": "agentName",
     "#agent_detail": "agentDetail",
     "#background": "backgroundTasks",
+    "#detached": "detachedJobs",
+    "#detached_count": "detachedJobCount",
     "#parent": "parentSessionId",
 }
 ACTIVE_HOME_PROJECTION = ", ".join(ACTIVE_HOME_ATTRIBUTE_NAMES)
@@ -188,6 +192,21 @@ def _background_tasks(item):
     if item.get("status") != "running":
         return 0
     return max(0, int(item.get("backgroundTasks", 0) or 0))
+
+
+def _detached_fields(item):
+    """Detached commands of a session, any status (badge only; status is unchanged)."""
+    jobs = [
+        {"pid": int(job.get("pid", 0) or 0), "cmd": job.get("cmd", ""), "startedAt": job.get("startedAt", "")}
+        for job in item.get("detachedJobs") or []
+        if isinstance(job, dict)
+    ]
+    if not jobs:
+        return {}
+    return {
+        "detachedJobs": jobs,
+        "detachedJobCount": max(len(jobs), int(item.get("detachedJobCount", 0) or 0)),
+    }
 
 
 def _active_session_visible(item, online_devices, now=None):
@@ -395,6 +414,7 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
             "projectName": pn.rsplit("/", 1)[-1] if "/" in pn else pn,
             "lastActive": item.get("lastActive", ""),
             "agentCount": item.get("agentCount", 0),
+            **_detached_fields(item),
         }
         if include_status:
             s["status"] = _public_active_status(item)
@@ -565,6 +585,7 @@ def session_list_entry(item):
         "model": item.get("model", ""),
         "status": _public_active_status(item),
         "agentCount": item.get("agentCount", 0),
+        **_detached_fields(item),
     }
     if s["status"] == "running" and _background_tasks(item):
         s["backgroundTasks"] = _background_tasks(item)

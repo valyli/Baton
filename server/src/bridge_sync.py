@@ -51,6 +51,15 @@ def _hash_key(key: str) -> str:
     return deployment_key.account_id(key)
 
 
+class DetachedJob(BaseModel):
+    pid: int = 0
+    cmd: str = ""
+    startedAt: str = ""
+
+
+DETACHED_JOB_LIMIT = 5
+
+
 class SessionItem(BaseModel):
     id: str
     nativeSessionId: str = ""
@@ -81,6 +90,9 @@ class SessionItem(BaseModel):
     localIdleSec: Optional[int] = None  # Set when a turn started outside Baton ends.
     # Claude turn ended but background tasks will resume it; sent with status "running".
     backgroundTasks: int = 0
+    # Commands the agent detached from its CC process (any status): first few + total.
+    detachedJobs: List[DetachedJob] = Field(default_factory=list)
+    detachedJobCount: int = 0
 
 
 class AgentCountUpdate(BaseModel):
@@ -446,6 +458,13 @@ async def sync_sessions(req: SyncSessionsRequest, raw: Request):
                 item["localIdleSec"] = s.localIdleSec
             if s.status == "running" and s.backgroundTasks > 0:
                 item["backgroundTasks"] = s.backgroundTasks
+            if s.detachedJobs and not s.parentSessionId:
+                # Truncated rather than rejected: one odd row must not fail a catalog batch.
+                item["detachedJobs"] = [
+                    {"pid": job.pid, "cmd": job.cmd[:300], "startedAt": job.startedAt[:40]}
+                    for job in s.detachedJobs[:DETACHED_JOB_LIMIT]
+                ]
+                item["detachedJobCount"] = max(s.detachedJobCount, len(s.detachedJobs))
             # Only root sessions belong in outer list/active indexes. Child
             # threads stay queryable through the base-table project prefix.
             if not s.parentSessionId:

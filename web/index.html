@@ -391,6 +391,23 @@
   }
   window.__restoreHomePreview = restoreReturningHomePreview;
 
+  // Detached-command badge; mirrors js/detached-jobs.js, which loads after this first paint.
+  function detachedBadgeHtml(s) {
+    var jobs = Array.isArray(s.detachedJobs) ? s.detachedJobs : [];
+    if (!jobs.length) return '';
+    var count = Math.max(Number(s.detachedJobCount) || 0, jobs.length);
+    var lines = jobs.map(function (job) {
+      var minutes = Math.max(0, Math.floor((Date.now() - Date.parse(job.startedAt)) / 60000));
+      var runTime = !Number.isFinite(minutes) ? '' : minutes < 1 ? '<1m' : minutes < 60 ? minutes + 'm'
+        : minutes < 1440 ? Math.floor(minutes / 60) + 'h ' + (minutes % 60) + 'm'
+        : Math.floor(minutes / 1440) + 'd ' + Math.floor(minutes % 1440 / 60) + 'h';
+      return (job.cmd || 'pid ' + job.pid) + (runTime ? ' · ' + runTime : '');
+    });
+    if (count > lines.length) lines.push('+' + (count - lines.length) + ' more');
+    lines.push('Detached from the agent: Baton is not told when they finish.');
+    return '<span class="badge detached" title="' + esc(lines.join('\n')) + '">' + count + ' detached</span>';
+  }
+
   function recentProjectHtml(project, index) {
     var folderIcon = '<svg class="recent-project-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
       + '<g class="recent-folder-closed"><path d="M3 9V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9Z"/><path d="M3 9h18"/></g>'
@@ -427,7 +444,7 @@
           + '<span class="recent-session-title">'
           + (unread ? '<i class="unread-dot" role="img" aria-label="Unread" title="Finished — not opened yet"></i>' : '')
           + esc(title) + '</span>'
-          + '<span class="session-badges"><span class="badge recent-session-status ' + statusClass + '">' + label + '</span>'
+          + '<span class="session-badges">' + detachedBadgeHtml(s) + '<span class="badge recent-session-status ' + statusClass + '">' + label + '</span>'
           + runtimeIcon(s) + '</span><time class="recent-session-time" datetime="' + esc(s.lastActive) + '" aria-label="' + esc(elapsed) + '">'
           + '<span class="recent-session-time-full">' + elapsed + '</span>'
           + '<span class="recent-session-time-short" aria-hidden="true">' + compactElapsed + '</span></time></a>';
@@ -503,7 +520,7 @@
           + ' data-phash="' + esc(s.projectHash) + '"'
           + ' data-pname="' + esc(s.projectName) + '"'
           + ' data-isagent="' + (s.isAgent ? 'true' : '') + '">'
-          + '<div class="card-header"><span class="card-project">' + esc(s.projectName) + '</span><span class="card-badges">' + agentBadge + childAgentsBadge + '<span class="badge ' + esc(statusClass) + '">' + statusLabel + '</span>' + runtimeIcon(s) + '</span></div>'
+          + '<div class="card-header"><span class="card-project">' + esc(s.projectName) + '</span><span class="card-badges">' + agentBadge + childAgentsBadge + detachedBadgeHtml(s) + '<span class="badge ' + esc(statusClass) + '">' + statusLabel + '</span>' + runtimeIcon(s) + '</span></div>'
           + '<div class="card-title"><span class="card-title-text">' + esc(title) + '</span>' + (detail ? '<span class="card-detail">' + esc(detail) + '</span>' : '') + '</div>'
           + '<div class="card-bottom"><span class="card-device">' + esc(displayDeviceName(s.deviceName)) + '</span><span class="card-time">' + timeAgo(s.lastActive) + '</span></div>'
           + '</div>';

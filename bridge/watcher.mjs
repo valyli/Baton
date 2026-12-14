@@ -19,6 +19,15 @@ import {
 import { getSessionMetadata, readableProjectName, statusFromEntry, getSessionStatus, getRunningInfo, getDaemonSessions, getDaemonRunningSessionIds, findSessionFile, getAgentsJson, normalizeProjectHash } from './session.mjs';
 import { recentSessions, lastKnownStatus, backgroundTaskCounts, knownProjects, reconcile } from './sync.mjs';
 import { withBackgroundTasks } from './background-tasks.mjs';
+import {
+  changedDetachedSessions,
+  detachedJobFields,
+  detachedJobsSnapshot,
+  detachedSignature,
+  detachedSignatures,
+  rememberDetachedJobs,
+  withDetachedJobs,
+} from './detached-jobs.mjs';
 import { exposeToResumePicker } from './jsonl.mjs';
 import { batonSessions, localIdleSec } from './presence.mjs';
 import {
@@ -109,6 +118,14 @@ export function startWatcher(config) {
     if (rechecking || !backgroundTaskCounts.size) return;
     rechecking = true;
     recheckBackgroundSessions(enqueue).finally(() => { rechecking = false; });
+  }, BACKGROUND_RECHECK_INTERVAL).unref();
+  let checkingDetached = false;
+  setInterval(() => {
+    if (checkingDetached) return;
+    checkingDetached = true;
+    recheckDetachedJobs(enqueue)
+      .catch((error) => console.error(`[watcher] detached jobs: ${error.message}`))
+      .finally(() => { checkingDetached = false; });
   }, BACKGROUND_RECHECK_INTERVAL).unref();
 
   if (NEEDS_POLLING) {
@@ -278,6 +295,7 @@ async function readAndSend(config, filename, sessionId, enqueue) {
   if (shouldSkipClaudeSession(metadata.preview, daemonMeta)) {
     synced.delete(sessionId);
     backgroundTaskCounts.delete(sessionId);
+    rememberDetachedJobs(sessionId, detachedJobFields(sessionId, detachedJobsSnapshot()));
     return;
   }
   let lastParsedLine = lastLine;
@@ -382,7 +400,7 @@ function currentClaudeStatus(sessionId, filePath, lastStatus, poolOwned, running
   return { ...background, detail: effective.detail, agentMeta };
 }
 
-// sessionId → { runningInfo } for a queued Background recheck (one scan per pass).
+// sessionId → { runningInfo } for a queued Background / detached-job recheck (one scan per pass).
 const _backgroundRechecks = new Map();
 
 // No transcript write marks a background task ending without a report-back turn
@@ -396,6 +414,26 @@ export async function recheckBackgroundSessions(enqueue) {
     const filePath = findSessionFile(sessionId);
     if (!filePath) {
       backgroundTaskCounts.delete(sessionId);
+      continue;
+    }
+    _backgroundRechecks.set(sessionId, { runningInfo });
+    queued.push(enqueue(path.relative(CLAUDE_PROJECTS, filePath), sessionId));
+  }
+  await Promise.allSettled(queued);
+}
+
+// A detached job starting or exiting writes nothing to the transcript either; resync
+// the sessions whose job list changed through the same file-queue recheck.
+export async function recheckDetachedJobs(enqueue, jobs = detachedJobsSnapshot()) {
+  const changed = changedDetachedSessions(jobs);
+  if (!changed.length) return;
+  const runningInfo = getRunningInfo();
+  const queued = [];
+  for (const sessionId of changed) {
+    if (poolOwns(sessionId)) continue; // its turn end posts the current list
+    const filePath = findSessionFile(sessionId);
+    if (!filePath) {
+      rememberDetachedJobs(sessionId, detachedJobFields(sessionId, jobs));
       continue;
     }
     _backgroundRechecks.set(sessionId, { runningInfo });
@@ -500,15 +538,18 @@ async function postSessionMeta(
   const oldStatus = lastKnownStatus.get(sessionId);
   const statusChanged = newStatus !== oldStatus;
   const backgroundChanged = backgroundTasks !== (backgroundTaskCounts.get(sessionId) || 0);
+  const detached = detachedJobFields(sessionId, detachedJobsSnapshot());
+  const detachedChanged = detachedSignature(detached) !== (detachedSignatures.get(sessionId) || '');
   const isNew = !recentSessions.has(sessionId);
 
   // Skip empty-shell sessions even if process detection briefly marks them running.
   const preview = metadata.preview;
   if (shouldSkipClaudeSession(preview, dm)) {
     backgroundTaskCounts.delete(sessionId);
+    rememberDetachedJobs(sessionId, detached);
     return;
   }
-  if (!(statusChanged || backgroundChanged || isNew || gotNewTitle || forceActivity)) return;
+  if (!(statusChanged || backgroundChanged || detachedChanged || isNew || gotNewTitle || forceActivity)) return;
 
   const stat = fs.statSync(filePath);
   const projectHash = normalizeProjectHash(path.basename(path.dirname(filename)));
@@ -532,6 +573,7 @@ async function postSessionMeta(
     status: newStatus,
   };
   if (backgroundTasks) sessionMeta.backgroundTasks = backgroundTasks;
+  Object.assign(sessionMeta, detached);
   if (dm) {
     sessionMeta.isAgent = true;
     sessionMeta.agentName = dm.agentName;
@@ -554,6 +596,7 @@ async function postSessionMeta(
   lastKnownStatus.set(sessionId, newStatus);
   if (backgroundTasks) backgroundTaskCounts.set(sessionId, backgroundTasks);
   else backgroundTaskCounts.delete(sessionId);
+  rememberDetachedJobs(sessionId, detached);
   markActivitySynced(_lastActivitySyncAt, sessionId);
   recentSessions.add(sessionId);
   exposeKnownClaudeSession(filePath, sessionId);
@@ -632,6 +675,7 @@ async function pushAgentMeta(config, sessionId, e, filePath, preview, model) {
     agentName: e.agentName,
     agentDetail: e.agentDetail,
   };
+  withDetachedJobs(sessionMeta);
   trackAgentSession(sessionMeta);
   await postRequired('/api/bridge/sync-sessions', {
     deviceName: config.deviceName,
@@ -639,6 +683,7 @@ async function pushAgentMeta(config, sessionId, e, filePath, preview, model) {
     sessions: [sessionMeta],
   });
   lastKnownStatus.set(sessionId, e.status);
+  rememberDetachedJobs(sessionId, sessionMeta);
 }
 
 export const claudeWatcherAdapter = defineRuntimeWatcher({

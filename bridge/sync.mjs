@@ -9,6 +9,7 @@ import {
 import { pendingInteractionDetail, poolOwns } from './ws.mjs';
 import { rebuildAgentCounts } from './agent-counts.mjs';
 import { sessionTitleStatus } from './session-titles.mjs';
+import { rememberDetachedJobs } from './detached-jobs.mjs';
 
 const INITIAL_SYNC_WINDOW_MS = 86400_000;
 
@@ -132,6 +133,7 @@ export async function syncSessions(config, opts = {}) {
     lastKnownStatus.set(sessionKey, session.status);
     if (session.backgroundTasks > 0) backgroundTaskCounts.set(sessionKey, session.backgroundTasks);
     else backgroundTaskCounts.delete(sessionKey);
+    if (session.runtime === 'claude' && !session.parentSessionId) rememberDetachedJobs(sessionKey, session);
     knownProjects.add(session.project);
   }
 

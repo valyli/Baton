@@ -267,6 +267,17 @@ template. S3 bucket / ECR repo / AWS account id are derived automatically by
     queue (after any transcript update in flight), since a task ending writes nothing to the jsonl. The server keeps `backgroundTasks` only on `running` rows and reads it
     back only when the public status is `running`. A long-lived background process (a dev server)
     keeps the session Background until it exits.
+  - **Detached jobs** (`bridge/detached-jobs.mjs`, Linux only, REQ-0294): a command the agent
+    detached with `nohup`/`setsid`/`disown` is reparented away from CC, so Background cannot see it
+    and nothing reports it back. CC sets `CLAUDE_CODE_SESSION_ID` on every command and the variable
+    survives detaching: a process carrying it with no live CC process (or other carrier) above it
+    is that session's detached job; only the topmost counts. It does **not** change status (daemons
+    such as an adb server would keep a session from ever showing Done); rows carry
+    `detachedJobs` (first 5: pid, shortened cmd, startedAt) + `detachedJobCount`, shown as an
+    "N detached" badge and, in the Session list, a second line "Detached: <cmd> · <run time>".
+    Every Claude root session post carries the fields, because `sync-sessions` replaces rows
+    whole; the watcher rescans every 30s (5s cache) and resyncs sessions whose pid list changed.
+    The server stores them on any status (roots only) and returns them in list/home rows.
   - `getRunningInfo()`: `ps aux` + `--resume` arg extraction → exact session ID + project cwd
     (used by external detection). VS Code CC (no `--resume`) → project-level + mtime>5min → completed.
   - Legacy `idle`/`stopped` values in old DDB rows are normalized to `completed`/Done by the
@@ -593,6 +604,8 @@ Replaced the old tmux send-keys approach (deleted in Phase 2E). Full design: `do
   unread dot).
 - `completed` → **Done** (grey, reuses `.badge.stopped`): turn finished / no process / stale.
   Also the fallback for legacy `idle`/`stopped`/unknown values.
+- `detachedJobs` adds an **N detached** badge (dashed outline, `.badge.detached`) next to any of
+  the above; the status itself is unchanged.
 - Homepage: Active Sessions = running + needs_input (regular + agent); Completed Sessions =
   20 most-recent completed of any type. Device/Project rows show `N running · N needs input`
   (`needsInputCount`). `completed` is not shown on the device rows.

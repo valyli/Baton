@@ -34,7 +34,7 @@ export function liveBackgroundTasks(options = {}) {
 }
 
 // ~/.claude/sessions/<pid>.json of still-running CC processes (same process start).
-function liveSessionPids(dir, procRoot, onlySessionId) {
+export function liveSessionPids(dir, procRoot, onlySessionId) {
   const live = [];
   let files;
   try { files = fs.readdirSync(dir); } catch { return live; }

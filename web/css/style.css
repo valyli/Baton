@@ -158,6 +158,7 @@ body.browse-view #content { overflow-y: scroll; scrollbar-gutter: stable; }
 .badge.running { background: rgba(var(--success-rgb), 0.15); color: var(--success); border: 1px solid rgba(var(--success-rgb), 0.3); }
 .badge.idle { background: rgba(var(--warning-rgb), 0.12); color: var(--warning); border: 1px solid rgba(var(--warning-rgb), 0.25); }
 .badge.background { background: transparent; color: var(--success); border: 1px solid rgba(var(--success-rgb), 0.55); }
+.badge.detached { background: transparent; color: var(--text-secondary); border: 1px dashed var(--border); }
 .badge.stopped { background: var(--fill-neutral); color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--badge-ring); }
 .badge.completed { background: rgba(var(--accent-bright-rgb), 0.15); color: var(--accent); border: 1px solid rgba(var(--accent-bright-rgb), 0.3); }
 .badge.agent { background: rgba(136, 87, 229, 0.2); color: var(--syntax-violet); border: 1px solid rgba(136, 87, 229, 0.4); }
@@ -205,6 +206,7 @@ body.browse-view #content { overflow-y: scroll; scrollbar-gutter: stable; }
 .session-secondary-toggle.show-meta { color: var(--text-muted); text-decoration-color: rgba(var(--text-muted-rgb), 0.55); }
 .session-secondary-toggle.show-meta .session-detail-view { display: none; }
 .session-secondary-toggle.show-meta .session-meta-view { display: block; }
+.session-secondary-toggle.detached { color: var(--text-secondary); text-decoration-color: rgba(var(--text-muted-rgb), 0.55); }
 /* inline-block keeps the needs-input toggle's underline off the ID */
 .meta-sid-copy { display: inline-block; cursor: pointer; }
 .meta-sid-copy.copied { color: var(--success); }

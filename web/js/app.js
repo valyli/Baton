@@ -15,6 +15,7 @@ import {
   savePagePreview,
   takePreviousNavigation,
 } from './edge-back.js';
+import { detachedJobCount, detachedSummary, detachedTitle } from './detached-jobs.js';
 import {
   creatableRuntimes,
   newSessionRuntimePreferenceKey,
@@ -1649,6 +1650,10 @@ function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
     var sLabel = statusLabel(displayStatus, s.backgroundTasks);
     var sClass = statusClass(displayStatus, s.backgroundTasks);
     var statusBadge = '<span class="badge ' + sClass + '">' + sLabel + '</span>';
+    var detachedCount = detachedJobCount(s);
+    var detachedBadge = detachedCount
+      ? '<span class="badge detached" title="' + esc(detachedTitle(s)) + '">' + detachedCount + ' detached</span>'
+      : '';
     var runtime = sessionRuntime(s.sessionId);
     var nativeId = nativeSessionId(s.sessionId, '', runtime);
     var shortId = shortSessionId(s.sessionId, '', runtime);
@@ -1663,6 +1668,11 @@ function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
       ? '<span class="session-secondary-toggle" role="button" tabindex="0" aria-label="Show session metadata">'
         + '<span class="session-secondary-view session-detail-view">' + esc(s.agentDetail) + '</span>'
         + '<span class="session-secondary-view session-meta-view">' + metadata + '</span></span>'
+      : detachedCount
+      ? '<span class="session-secondary-toggle detached" role="button" tabindex="0" aria-label="Show session metadata"'
+        + ' data-detail-label="Show detached commands" title="' + esc(detachedTitle(s)) + '">'
+        + '<span class="session-secondary-view session-detail-view">' + esc(detachedSummary(s)) + '</span>'
+        + '<span class="session-secondary-view session-meta-view">' + metadata + '</span></span>'
       : '<span class="session-secondary-static">' + metadata + '</span>';
     // Nav onclick always baked; in select mode the capture click handler intercepts + toggles.
     var onclick = 'if(window.getSelection().toString())return false;openSession(this);return false;';
@@ -1670,7 +1680,7 @@ function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
       + (sel ? selectBox(s.sessionId) : '')
       + '<div class="item-main"><div class="item-top">' + (mark.unread ? UNREAD_DOT_HTML : '') + '<span class="title">' + esc(title) + '</span>'
       + sessionRenameButton()
-      + '<span class="session-badges">' + agentBadge + childAgentsBadge + statusBadge + runtimeIcon(s.sessionId, runtime) + '</span></div>'
+      + '<span class="session-badges">' + agentBadge + childAgentsBadge + detachedBadge + statusBadge + runtimeIcon(s.sessionId, runtime) + '</span></div>'
       + '<div class="item-bottom session-item-bottom"><span class="session-secondary-slot">' + secondary + '</span>'
       + '<span class="item-time">' + timeAgo(s.lastActive) + '</span></div></div>'
       + '</a>';
@@ -2164,7 +2174,9 @@ function attachSessionSecondaryToggles(container) {
       event.preventDefault();
       event.stopPropagation();
       var showingMetadata = target.classList.toggle('show-meta');
-      target.setAttribute('aria-label', showingMetadata ? 'Show pending request' : 'Show session metadata');
+      target.setAttribute('aria-label', showingMetadata
+        ? target.dataset.detailLabel || 'Show pending request'
+        : 'Show session metadata');
     }
 
     target.addEventListener('click', toggle);

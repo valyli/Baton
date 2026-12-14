@@ -30,6 +30,7 @@ import {
 } from './claude-subagent.mjs';
 import { trackAgentSession } from './agent-counts.mjs';
 import { withBackgroundTasks } from './background-tasks.mjs';
+import { detachedJobsSnapshot, rememberDetachedJobs, withDetachedJobs } from './detached-jobs.mjs';
 
 // Catalog fields: status, plus backgroundTasks while an ended turn waits on them.
 function backgroundStatus(status, nativeSessionId, runningInfo) {
@@ -58,6 +59,7 @@ export function discoverClaudeSessions(options = {}) {
     firstPrompts = readClaudeFirstPrompts(historyPath);
   } catch {}
   const runningInfo = options.runningInfo || getRunningInfo();
+  const detachedJobs = options.detachedJobs || detachedJobsSnapshot();
   const sessions = [];
   const errors = [];
   let projects = [];
@@ -113,6 +115,7 @@ export function discoverClaudeSessions(options = {}) {
         _lineCount: metadata.lineCount,
         _untitled: !metadata.titled,
       };
+      withDetachedJobs(session, detachedJobs);
       const children = discoverClaudeSubagents(projectDir, session, { now: options.now });
       if (!metadata.preview && !children.length) continue;
       if (!metadata.preview) session._provisional = true;
@@ -355,6 +358,8 @@ export const claudeRuntime = defineRuntimeAdapter({
       status: newStatus,
       ...(backgroundTasks ? { backgroundTasks } : {}),
     };
+    withDetachedJobs(session);
+    rememberDetachedJobs(nativeSessionId, session);
     if (daemon) {
       session.isAgent = true;
       session.agentName = daemon.agentName;
@@ -401,6 +406,7 @@ export const claudeRuntime = defineRuntimeAdapter({
       status: newStatus,
       ...(background.backgroundTasks ? { backgroundTasks: background.backgroundTasks } : {}),
     };
+    withDetachedJobs(session);
     if (daemon) {
       session.isAgent = true;
       session.agentName = daemon.agentName;
@@ -424,5 +430,6 @@ export const claudeRuntime = defineRuntimeAdapter({
     });
     context.lastKnownStatus.set(nativeSessionId, newStatus);
     rememberBackgroundTasks(context.backgroundTaskCounts, nativeSessionId, background.backgroundTasks);
+    rememberDetachedJobs(nativeSessionId, session);
   },
 });

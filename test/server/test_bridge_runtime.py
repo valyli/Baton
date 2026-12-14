@@ -2417,3 +2417,36 @@ def test_background_tasks_are_kept_only_on_running_claude_sessions(monkeypatch):
     assert waiting["status"] == "needs_input" and "backgroundTasks" not in waiting
     # Stale counts on a non-running row are never shown.
     assert "backgroundTasks" not in bridge_read.session_list_entry({**by_id["done"], "backgroundTasks": 3})
+
+
+def test_detached_jobs_are_kept_on_any_status_and_truncated(monkeypatch):
+    sessions = FakeTable()
+    messages = FakeTable()
+    monkeypatch.setattr(bridge_sync, "_tables", lambda: (sessions, messages))
+    base = dict(runtime="claude", project="-repo", lastActive="2026-12-14T00:00:00.000Z")
+    jobs = [{"pid": 100 + index, "cmd": "x" * 400, "startedAt": "2026-12-14T00:00:00.000Z"} for index in range(7)]
+    request = bridge_sync.SyncSessionsRequest(
+        deviceName="Mac",
+        sessions=[
+            bridge_sync.SessionItem(id="done", status="completed", detachedJobs=jobs, detachedJobCount=7, **base),
+            bridge_sync.SessionItem(id="plain", status="completed", **base),
+            bridge_sync.SessionItem(
+                id="done::agent", status="running", parentSessionId="done", detachedJobs=jobs[:1], **base,
+            ),
+        ],
+    )
+    asyncio.run(bridge_sync.sync_sessions(request, FakeRequest()))
+    by_id = {item["sessionId"]: item for item in sessions.items if item.get("sessionId")}
+    stored = by_id["done"]
+    assert stored["status"] == "completed" and stored["activeStatus"].startswith("done#")
+    assert len(stored["detachedJobs"]) == 5 and stored["detachedJobCount"] == 7
+    assert len(stored["detachedJobs"][0]["cmd"]) == 300
+    assert "detachedJobs" not in by_id["plain"]
+    assert "detachedJobs" not in by_id["done::agent"]
+
+    entry = bridge_read.session_list_entry({**stored})
+    assert entry["status"] == "completed"
+    assert entry["detachedJobCount"] == 7 and entry["detachedJobs"][0]["pid"] == 100
+    assert "detachedJobs" not in bridge_read.session_list_entry({**by_id["plain"]})
+    assert {"#detached", "#detached_count"} <= set(bridge_read.SESSION_LIST_ATTRIBUTE_NAMES)
+    assert {"#detached", "#detached_count"} <= set(bridge_read.ACTIVE_HOME_ATTRIBUTE_NAMES)

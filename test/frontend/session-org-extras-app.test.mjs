@@ -152,6 +152,25 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
       assert.equal(badge('m').textContent.trim(), 'Running');
     });
 
+    await context.test('detached commands add a badge and a secondary line but keep the status', async () => {
+      const startedAt = new Date(Date.now() - 125 * 60000).toISOString();
+      const jobs = [{ pid: 7, cmd: 'bash run.sh <x>', startedAt }, { pid: 8, cmd: 'sleep 600', startedAt }];
+      page1[0] = { ...page1[0], detachedJobs: jobs, detachedJobCount: 3 };
+      await openList();
+      const badges = Array.from(item('a').querySelectorAll('.session-badges .badge')).map(function (b) { return b.textContent.trim(); });
+      assert.deepEqual(badges, ['3 detached', 'Done']);
+      const line = item('a').querySelector('.session-secondary-toggle.detached');
+      assert.equal(line.querySelector('.session-detail-view').textContent, 'Detached: bash run.sh <x> · 2h 5m (+2 more)');
+      assert.match(line.title, /sleep 600 · 2h 5m\n\+1 more/);
+      line.click();
+      assert.ok(line.classList.contains('show-meta'));
+      assert.equal(line.getAttribute('aria-label'), 'Show detached commands');
+      page1[0] = { ...page1[0], detachedJobs: [], detachedJobCount: 0 };
+      await openList();
+      assert.equal(item('a').querySelector('.badge.detached'), null);
+      assert.ok(item('a').querySelector('.session-secondary-static'));
+    });
+
     await context.test('the group menu changes colour and order and stays open', async () => {
       window.openOrgGroupMenu(content.querySelector('.org-head[data-section="g:g1"] .org-menu'));
       const swatch = function (c) { return menu().querySelector('.org-color[data-color="' + c + '"]'); };
