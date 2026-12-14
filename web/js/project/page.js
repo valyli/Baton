@@ -33,7 +33,9 @@ function ensurePage() {
     },
   });
   document.addEventListener('keydown', function (event) {
-    if (!page.hidden && event.key === 'Escape' && typeof onBack === 'function') {
+    // A dialog or the file viewer above the page handles its own Escape.
+    if (!page.hidden && event.key === 'Escape' && typeof onBack === 'function' && !event.defaultPrevented
+      && document.getElementById('fileOverlay')?.style.display !== 'flex') {
       onBack();
     }
   });

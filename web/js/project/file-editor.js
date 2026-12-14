@@ -3,6 +3,11 @@ import { requestProjectFiles } from './rpc.js';
 import { uploadAttachment } from '../components/attachment.js';
 import { contentHash } from '../components/content-hash.js';
 
+function oldBridge(error, action) {
+  if (/unsupported operation/i.test(error?.message || '')) return new Error('Update Baton on this computer to ' + action);
+  return error;
+}
+
 // One WS frame is 32 KB, envelope included.
 export var INLINE_SAVE_BYTES = 24 * 1024;
 export var SAVE_MAX_BYTES = 2 * 1024 * 1024;
@@ -32,6 +37,8 @@ async function uploadedContent(text) {
 }
 
 // Resolves with { contentVersion }; a version mismatch rejects with error.response.conflict.
+// options.sent collects the versions this view has sent: a save that timed out may still land later, and a
+// "conflict" with one of those is our own text, not someone else's change.
 export async function saveProjectFile(target, text, options) {
   options = options || {};
   var encoded = new TextEncoder().encode(JSON.stringify(text)).length;
@@ -39,12 +46,26 @@ export async function saveProjectFile(target, text, options) {
   var change = { baseVersion: options.baseVersion || '', force: !!options.force };
   if (encoded <= INLINE_SAVE_BYTES) change.content = text;
   else change.uploadKey = await uploadedContent(text);
-  return requestProjectFiles('write', {
-    projectHash: target.projectHash,
-    device: target.device,
-    path: target.path,
-    change: change,
-  }, { timeout: SAVE_TIMEOUT });
+  var sent = options.sent || new Set();
+  var version = await contentHash(new Blob([text]));
+  if (version) sent.add(version);
+  function send() {
+    return requestProjectFiles('write', {
+      projectHash: target.projectHash,
+      device: target.device,
+      path: target.path,
+      change: change,
+    }, { timeout: SAVE_TIMEOUT });
+  }
+  try {
+    return await send();
+  } catch (error) {
+    var current = error.response?.conflict ? error.response.contentVersion : '';
+    if (!current || !sent.has(current)) throw oldBridge(error, 'save files here');
+    if (current === version) return { ok: true, path: error.response.path, contentVersion: current };
+    change.baseVersion = current;
+    return send();
+  }
 }
 
 export function createProjectEntry(target, kind, name) {
@@ -53,5 +74,5 @@ export function createProjectEntry(target, kind, name) {
     device: target.device,
     path: target.path,
     change: { kind: kind, name: name },
-  }, { timeout: SAVE_TIMEOUT });
+  }, { timeout: SAVE_TIMEOUT }).catch(function (error) { throw oldBridge(error, 'create files here'); });
 }

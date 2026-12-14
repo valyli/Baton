@@ -377,7 +377,8 @@ async function readProjectFile(message, context) {
   }
 
   const contentVersion = crypto.createHash('sha256').update(buffer).digest('hex');
-  const editable = !truncated && stat.isFile() && !!editableRoot(projectRoot, absPath);
+  const editable = !truncated && stat.isFile() && isUtf8Text(buffer) && writable(absPath)
+    && !!editableRoot(projectRoot, absPath);
   const key = crypto.createHash('sha256')
     .update(`${absPath}\0${contentVersion}`)
     .digest('hex').slice(0, 16) + extension;
@@ -439,6 +440,38 @@ function isTextBuffer(buffer) {
   return !buffer.subarray(0, 8192).includes(0);
 }
 
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+
+// The editor works on decoded text, so GBK / Latin-1 files would come back mangled.
+function isUtf8Text(buffer) {
+  if (!isTextBuffer(buffer)) return false;
+  try { UTF8.decode(buffer); return true; } catch { return false; }
+}
+
+function writable(absPath) {
+  try { fs.accessSync(absPath, fs.constants.W_OK); return true; } catch { return false; }
+}
+
+function sha256(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function sameStat(a, b) {
+  return a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+// A rename gives the file a new inode: it would break hard links and take the Bridge user as owner.
+function replaceInPlace(stat) {
+  return stat.nlink > 1 || (typeof process.getuid === 'function' && stat.uid !== process.getuid());
+}
+
+async function writeThrough(handle, content) {
+  await handle.writeFile(content);
+  await handle.truncate(content.length);
+  await handle.sync();
+}
+
 async function editedContent(message, { config, fetchFn, home }) {
   if (typeof message.content === 'string') {
     const buffer = Buffer.from(message.content, 'utf8');
@@ -457,41 +490,56 @@ async function editedContent(message, { config, fetchFn, home }) {
   }
 }
 
-// Saves an edit only over the version the editor loaded, through a same-folder temp file so a
-// failed write never leaves the file half written.
+// Saves an edit only over the version the editor loaded. The new text is fetched first, so the version
+// check sits right before the write; a synced same-folder temp file replaces the file, and a change that
+// lands in between is still reported as a conflict.
 async function writeProjectFile(message, context) {
   const { send, projectRoot } = context;
   const absPath = resolveEditablePath(projectRoot, message.path);
+  let content = await editedContent(message, context);
+  if (!isTextBuffer(content)) throw new Error('binary content cannot be saved');
   const stat = await fs.promises.stat(absPath);
   if (!stat.isFile()) throw new Error('not a regular file');
   if (stat.size > FILE_MAX_BYTES) throw new Error('File is too large to edit');
+  if (!writable(absPath)) throw new Error('This file is read-only on the device');
   const current = await fs.promises.readFile(absPath);
-  if (!isTextBuffer(current)) throw new Error('binary file');
-  const currentVersion = crypto.createHash('sha256').update(current).digest('hex');
-  if (message.force !== true && message.baseVersion !== currentVersion) {
+  if (!isUtf8Text(current)) throw new Error('Only UTF-8 text files can be edited');
+  const conflict = async () => {
+    const latest = await fs.promises.readFile(absPath).catch(() => current);
     send(responseBase(message, {
-      ok: false, conflict: true, contentVersion: currentVersion, path: absPath,
+      ok: false, conflict: true, contentVersion: sha256(latest), path: absPath,
       error: 'The file changed on the device since you opened it',
     }));
-    return;
-  }
-  const content = await editedContent(message, context);
-  if (!isTextBuffer(content)) throw new Error('binary content cannot be saved');
-  const temporary = path.join(path.dirname(absPath), `.${path.basename(absPath)}.baton-${crypto.randomUUID()}.tmp`);
-  try {
-    await fs.promises.writeFile(temporary, content, { flag: 'wx', mode: stat.mode & 0o7777 });
-    await fs.promises.chmod(temporary, stat.mode & 0o7777);
-    await fs.promises.rename(temporary, absPath);
-  } finally {
-    await fs.promises.rm(temporary, { force: true });
+  };
+  if (message.force !== true && message.baseVersion !== sha256(current)) return conflict();
+  // Large files reach the editor through a decoder that drops the BOM.
+  if (current.subarray(0, 3).equals(BOM) && !content.subarray(0, 3).equals(BOM)) content = Buffer.concat([BOM, content]);
+  const unchanged = async () => message.force === true || sameStat(stat, await fs.promises.stat(absPath));
+  if (replaceInPlace(stat)) {
+    if (!(await unchanged())) return conflict();
+    const handle = await fs.promises.open(absPath, 'r+');
+    try { await writeThrough(handle, content); } finally { await handle.close(); }
+  } else {
+    const temporary = path.join(path.dirname(absPath), `.baton-edit-${crypto.randomUUID()}.tmp`);
+    try {
+      const handle = await fs.promises.open(temporary, 'wx', stat.mode & 0o7777);
+      try { await writeThrough(handle, content); } finally { await handle.close(); }
+      await fs.promises.chmod(temporary, stat.mode & 0o7777);
+      if (!(await unchanged())) return conflict();
+      await fs.promises.rename(temporary, absPath);
+    } finally {
+      await fs.promises.rm(temporary, { force: true });
+    }
   }
   send(responseBase(message, {
     ok: true,
     path: absPath,
     size: content.length,
-    contentVersion: crypto.createHash('sha256').update(content).digest('hex'),
+    contentVersion: sha256(content),
   }));
 }
+
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 function validEntryName(name) {
   return typeof name === 'string'
@@ -500,7 +548,8 @@ function validEntryName(name) {
     && name !== '.'
     && name !== '..'
     && Buffer.byteLength(name) <= 255
-    && !/[\\/\0]/.test(name);
+    && !/[\\/\x00-\x1f\x7f]/.test(name)
+    && (process.platform !== 'win32' || (!/[<>:"|?*]/.test(name) && !/[. ]$/.test(name) && !WINDOWS_RESERVED.test(name)));
 }
 
 // New entries never replace anything: an existing name is an error.

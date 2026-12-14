@@ -194,3 +194,98 @@ test('new files and folders are created in the project without replacing anythin
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('non-UTF-8 and read-only files are shown but never written', async () => {
+  const { base, root } = fixture();
+  const gbk = path.join(root, 'gbk.txt');
+  const locked = path.join(root, 'locked.txt');
+  fs.writeFileSync(gbk, Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x0a]));
+  fs.writeFileSync(locked, 'locked\n');
+  fs.chmodSync(locked, 0o444);
+  try {
+    assert.equal((await read(root, 'gbk.txt')).editable, false);
+    const mangled = await request(root, { operation: 'write', path: 'gbk.txt', content: 'x', force: true });
+    assert.match(mangled[0].error, /UTF-8/);
+    assert.deepEqual(fs.readFileSync(gbk), Buffer.from([0xc4, 0xe3, 0xba, 0xc3, 0x0a]));
+    if (process.getuid?.() !== 0) {
+      assert.equal((await read(root, 'locked.txt')).editable, false);
+      const result = await request(root, { operation: 'write', path: 'locked.txt', content: 'x', force: true });
+      assert.match(result[0].error, /read-only/);
+      assert.equal(fs.readFileSync(locked, 'utf8'), 'locked\n');
+    }
+  } finally {
+    fs.chmodSync(locked, 0o644);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a UTF-8 BOM the file had is kept when the edit arrives without it', async () => {
+  const { base, root } = fixture();
+  const file = path.join(root, 'bom.txt');
+  fs.writeFileSync(file, '\ufeffhello\n');
+  try {
+    const opened = await read(root, 'bom.txt');
+    const result = await request(root, { operation: 'write', path: 'bom.txt', content: 'bye\n', baseVersion: opened.contentVersion });
+    assert.equal(result[0].ok, true);
+    assert.deepEqual(fs.readFileSync(file), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('bye\n')]));
+    assert.equal(result[0].contentVersion, sha256(fs.readFileSync(file)));
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a hard-linked file is rewritten in place so every link sees the edit', async () => {
+  const { base, root } = fixture();
+  const file = path.join(root, 'src', 'app.js');
+  const twin = path.join(root, 'twin.js');
+  fs.linkSync(file, twin);
+  try {
+    const inode = fs.statSync(file).ino;
+    const opened = await read(root, 'src/app.js');
+    const result = await request(root, { operation: 'write', path: 'src/app.js', content: 'short\n', baseVersion: opened.contentVersion });
+    assert.equal(result[0].ok, true);
+    assert.equal(fs.statSync(file).ino, inode);
+    assert.equal(fs.readFileSync(twin, 'utf8'), 'short\n');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('a change landing while the new text is written is a conflict, not lost', async () => {
+  const { base, root } = fixture();
+  const file = path.join(root, 'src', 'app.js');
+  const chmod = fs.promises.chmod;
+  try {
+    const opened = await read(root, 'src/app.js');
+    // The agent writes right after the temp file is ready and before the rename.
+    fs.promises.chmod = async (...args) => {
+      await chmod(...args);
+      fs.writeFileSync(file, 'agent wrote this meanwhile\n');
+    };
+    const result = await request(root, { operation: 'write', path: 'src/app.js', content: 'mine\n', baseVersion: opened.contentVersion });
+    assert.equal(result[0].conflict, true);
+    assert.equal(result[0].contentVersion, sha256('agent wrote this meanwhile\n'));
+    assert.equal(fs.readFileSync(file, 'utf8'), 'agent wrote this meanwhile\n');
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), ['app.js']);
+  } finally {
+    fs.promises.chmod = chmod;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('names with control characters and folders linking outside are refused', async () => {
+  const { base, root } = fixture();
+  fs.mkdirSync(path.join(base, 'elsewhere'));
+  fs.symlinkSync(path.join(base, 'elsewhere'), path.join(root, 'out'));
+  try {
+    for (const name of ['a\nb', 'tab\there', 'bell\x07', 'del\x7f']) {
+      const result = await request(root, { operation: 'create', path: '', kind: 'file', name });
+      assert.equal(result[0].error, 'Invalid name', JSON.stringify(name));
+    }
+    const escaped = await request(root, { operation: 'create', path: 'out', kind: 'file', name: 'escape.txt' });
+    assert.equal(escaped[0].ok, false);
+    assert.deepEqual(fs.readdirSync(path.join(base, 'elsewhere')), []);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

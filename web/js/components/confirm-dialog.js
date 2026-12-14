@@ -2,7 +2,8 @@ import { showCenteredModal, hideCenteredModal } from './modal-viewport.js';
 
 // In-page, because window.confirm returns false at once in the iOS app's WKWebView.
 // choices are [value, label, primary]; dismissing (Escape, backdrop) resolves `dismissed`.
-export function confirmDialog(message, choices = [[false, 'Cancel'], [true, 'Confirm', true]], dismissed = false, detail = '') {
+// focus: the value whose button takes focus (default: the primary one); keep it off destructive choices.
+export function confirmDialog(message, choices = [[false, 'Cancel'], [true, 'Confirm', true]], dismissed = false, detail = '', focus) {
   return new Promise(resolve => {
     const previousFocus = document.activeElement;
     const overlay = document.createElement('div');
@@ -37,6 +38,7 @@ export function confirmDialog(message, choices = [[false, 'Cancel'], [true, 'Con
       }
     });
     showCenteredModal(overlay);
-    (overlay.querySelector('.confirm') || buttons[0]).focus({ preventScroll: true });
+    const focused = focus === undefined ? null : buttons[choices.findIndex(([value]) => value === focus)];
+    (focused || overlay.querySelector('.confirm') || buttons[0]).focus({ preventScroll: true });
   });
 }

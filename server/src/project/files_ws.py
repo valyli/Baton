@@ -40,7 +40,7 @@ def _change_fields(body):
     if body["operation"] == "create":
         return {"name": body["name"], "kind": body["kind"]}
     fields = {"baseVersion": body.get("baseVersion", ""), "force": body.get("force", False)}
-    if "content" in body:
+    if body.get("content") is not None:
         fields["content"] = body["content"]
     else:
         fields["uploadKey"] = body["uploadKey"]

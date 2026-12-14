@@ -1049,15 +1049,25 @@ Exactly one of `content` (the full text, when its JSON fits one WS frame: ≤ 24
 `uploadKey` (an attachment key from `file-prepare`, for larger text up to 2 MB) is sent. The
 Bridge downloads an `uploadKey` like a chat attachment, saves it, and deletes its local copy.
 `path` is relative to the project or absolute; its real path must be inside the project, so
-links leaving it, home and filesystem-root views are refused. The current file must be a
-regular text file of at most 1 MB. Unless `force` is true, its SHA-256 must equal
-`baseVersion` (the `contentVersion` the `read` returned); otherwise the reply is
-`{ok:false, conflict:true, contentVersion}` and nothing is written. The new text is written to a
-temp file beside it with the original mode, then renamed over it; line endings are saved as sent.
+links leaving it are refused, and a project at the filesystem root is never written. The home
+and filesystem-root views of the files page are read-only in the app (the Bridge cannot tell a
+home view from a project opened at `~`). The current file must be a regular, writable, valid
+UTF-8 text file of at most 1 MB (GBK, Latin-1 and other encodings would come back mangled).
+
+The Bridge fetches the new text first, then reads the file: unless `force` is true, its SHA-256
+must equal `baseVersion` (the `contentVersion` the `read` returned); otherwise the reply is
+`{ok:false, conflict:true, contentVersion}` and nothing is written. The text is written and
+fsynced to a temp file beside it (`.baton-edit-<uuid>.tmp`, original mode), the file is checked
+again (inode, size, mtime, ctime) and the temp file renamed over it; a change in between is also
+a conflict. A file with other hard links or another owner is rewritten in place instead, so
+links and ownership stay. A UTF-8 BOM the file had is kept; line endings are saved as sent.
 Success replies `{ok:true, path, size, contentVersion}`.
 
-`read` replies carry `editable: true` for files a `write` would accept (inside the project, not
-truncated); older Bridges send no flag, so the app shows no Edit button.
+`read` replies carry `editable: true` for files a `write` would accept (inside the project,
+writable, UTF-8, not truncated); older Bridges send no flag, so the app shows no Edit button. The
+app refuses to edit a file that mixes CRLF and LF (a textarea keeps one style only). A conflict
+whose `contentVersion` is a version the same viewer sent earlier (a save that timed out and landed
+later) is not shown: the app saves again over it.
 
 ---
 
@@ -1071,8 +1081,9 @@ Create an empty file or a folder on the files page. Routed only to `device` (req
 ```
 
 `path` is the project-relative parent folder (`""` for the root) and must resolve inside the
-project. `kind` is `file` or `directory`; `name` is one path segment (no `/` or `\`, not `.` or
-`..`, at most 255 bytes). An existing name is an error (`A file or folder with this name already
+project. `kind` is `file` or `directory`; `name` is one path segment (no `/`, `\` or control
+characters, not `.` or `..`, no leading or trailing spaces, at most 255 bytes; on Windows also none
+of `<>:"|?*`, no trailing dot and no reserved name such as `CON`). An existing name is an error (`A file or folder with this name already
 exists`); nothing is ever replaced. Success replies `{ok:true, kind, name, path}` with the new
 entry's project-relative path. Deleting and renaming are not offered.
 

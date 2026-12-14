@@ -136,10 +136,13 @@ var _edgeBack = registerEdgeBackLayer({
   guardZIndex: 1001,
 });
 
-function fileContext() {
+// Fixed when the file opens, so a save still goes to that device and project after navigating elsewhere.
+function fileContext(options) {
+  if (!options && _view?.context) return _view.context;
+  options = options || _view?.options || {};
   return {
-    projectHash: _view?.options.projectHash || currentProjectHash(),
-    device: _view?.options.device ?? state.appState.device ?? '',
+    projectHash: options.projectHash || currentProjectHash(),
+    device: options.device ?? state.appState.device ?? '',
   };
 }
 
@@ -216,6 +219,11 @@ function updateEditButtons() {
 
 function startEditing() {
   if (_editor || !canEdit()) return;
+  // A textarea turns every line ending into \n; only one consistent style can be put back.
+  if (fileText(editorText(_current.text), lineEnding(_current.text)) !== _current.text) {
+    showToast('This file mixes line endings, so it cannot be edited here');
+    return;
+  }
   var body = document.getElementById('fileOverlayBody');
   if (!body) return;
   _fileRequestToken++;
@@ -250,11 +258,15 @@ function stopEditing() {
   if (_view) setFileViewMode(_view.mode || 'source');
 }
 
+var _discardPrompt = null;
+
 // Resolves true when there is nothing unsaved left, or the person chose to discard it.
 async function confirmDiscard() {
   if (!editorDirty()) return true;
-  return confirmDialog('Discard your changes?', [[false, 'Keep editing'], [true, 'Discard', true]], false,
-    'Your edits to this file have not been saved.');
+  if (_discardPrompt) return false;
+  _discardPrompt = confirmDialog('Discard your changes?', [[false, 'Keep editing'], [true, 'Discard', true]], false,
+    'Your edits to this file have not been saved.', false);
+  try { return await _discardPrompt; } finally { _discardPrompt = null; }
 }
 
 async function cancelEditing() {
@@ -276,7 +288,7 @@ async function saveEditing(force) {
   var outcome = null;
   try {
     var result = await saveProjectFile({ ...fileContext(), path: current.path }, text, {
-      baseVersion: current.contentVersion, force: !!force,
+      baseVersion: current.contentVersion, force: !!force, sent: _view.sentVersions || (_view.sentVersions = new Set()),
     });
     outcome = { saved: result };
   } catch (error) {
@@ -289,6 +301,11 @@ async function saveEditing(force) {
   if (_editor !== editor) return;
   if (outcome.saved) {
     _current = { ...current, text: text, contentVersion: outcome.saved.contentVersion, snippet: '', line: '' };
+    // The next download must upload the saved version, not reuse the one from before.
+    if (_downloadTarget && !_downloadTarget.busy && !_view.path.startsWith('baton-file:')) {
+      _downloadTarget.key = '';
+      _downloadTarget.keyPromise = null;
+    }
     showToast('Saved');
     stopEditing();
     return;
@@ -296,7 +313,7 @@ async function saveEditing(force) {
   if (outcome.error.response?.conflict) {
     var choice = await confirmDialog('This file changed on the device', [
       ['keep', 'Keep editing'], ['reload', 'Reload'], ['overwrite', 'Overwrite', true],
-    ], 'keep', 'Reload shows the latest version and drops your edits. Overwrite saves your version over it.');
+    ], 'keep', 'Reload shows the latest version and drops your edits. Overwrite saves your version over it.', 'keep');
     if (_editor !== editor) return;
     if (choice === 'overwrite') return saveEditing(true);
     if (choice === 'reload') {
@@ -845,7 +862,8 @@ export function openFile(absPath, displayName, lineHint, matchId, options) {
   options = options || {};
   // Attachment links carry the real file name; project views may label a file differently (e.g. "a.pdf @ 1a2b3c4").
   var fileName = absPath.startsWith('baton-file:') ? displayName : absPath.split(/[\\/]/).pop();
-  _view = { path: absPath, name: fileName, line: lineHint || '', snippet: matchId ? snippetForTool(matchId) : '', matchId, options: options };
+  _view = { path: absPath, name: fileName, line: lineHint || '', snippet: matchId ? snippetForTool(matchId) : '', matchId, options: options,
+    context: fileContext(options) };
   var target = options.canRead === false ? null : { path: absPath, ...fileContext(),
     key: absPath.startsWith('baton-file:') ? absPath.slice('baton-file:'.length) : '', name: fileName };
   _downloadTarget = target && (_activeDownloads.get(downloadId(target)) || target);
@@ -1096,7 +1114,7 @@ if (backSlot) mountBackButton(backSlot, function () { requestCloseFileViewer(); 
 
 document.addEventListener('keydown', function (e) {
   var o = overlay();
-  if (!o || o.style.display !== 'flex' || e.key !== 'Escape') return;
+  if (!o || o.style.display !== 'flex' || e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
   // A dialog over the viewer (discard, conflict) handles its own Escape.
   if (document.querySelector('.modal-overlay.viewport-centered-modal')) return;
   if (_editor) cancelEditing();

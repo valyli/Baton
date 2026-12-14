@@ -547,14 +547,15 @@ Replaced the old tmux send-keys approach (deleted in Phase 2E). Full design: `do
 
 ### Editing and creating project files (`web/js/project/file-editor.js`, `new-entry.js`)
 - The viewer shows Edit (pencil) only when the Bridge's `read` said `editable` (real path inside the
-  project, ≤ 1 MB, not truncated) and the view is not read-only (home and filesystem-root views,
-  attachments). Edit swaps the body for a plain `<textarea>`; Save / Cancel replace the download
+  project, writable, valid UTF-8, ≤ 1 MB, not truncated) and the view is not read-only (home and
+  filesystem-root views, attachments; enforced by the app only). Mixed CRLF/LF files are refused. Edit swaps the body for a plain `<textarea>`; Save / Cancel replace the download
   button and tabs. A CRLF file is shown with `\n` and saved with CRLF again.
 - Save sends `project_files {operation:"write", baseVersion}`; text whose JSON exceeds 24 KB goes
   through `file-prepare` + PUT first (`.batonedit` key) and only `uploadKey` is sent. A
   `conflict` reply offers Keep editing / Reload / Overwrite (`force: true`). Back, Escape, the
   edge swipe and the backdrop ask before discarding unsaved text (`requestCloseFileViewer`);
-  programmatic closes do not.
+  programmatic closes do not. Both questions focus "Keep editing", so Enter never overwrites or
+  discards. The Bridge checks the version after fetching the text and again before the rename.
 - The files page "+" (project view only) opens New file / New folder; a new file opens in edit
   mode, a new folder is highlighted. There is no delete or rename. Protocol: `docs/api.md`.
 
