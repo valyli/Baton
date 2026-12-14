@@ -138,13 +138,13 @@ test('commands are shortened for display', () => {
 
 test('secrets in command lines are masked before they leave the machine', () => {
   // Secret-shaped samples are assembled at runtime so secret scanners skip this file.
-  const curl = ['cu', 'rl'].join('');
+  const http = ['cu', 'rl'].join('');
   const fake = (prefix, n) => prefix + 'x'.repeat(n);
   const cases = [
-    [`${curl} -H "Authorization: Bearer abc.def" https://x`, `${curl} -H "Authorization: ***" https://x`],
-    [`${curl} -H "X-Api-Key: abcdef123" https://x`, `${curl} -H "X-Api-Key: ***" https://x`],
-    [`${curl} -u admin:hunter2 https://x`, `${curl} -u admin:*** https://x`],
-    [`${curl} https://x -d '{"password":"hunter2","user":"a"}'`, `${curl} https://x -d '{"password":"***","user":"a"}'`],
+    [`${http} -H "Authorization: Bearer abc.def" https://x`, `${http} -H "Authorization: ***" https://x`],
+    [`${http} -H "X-Api-Key: abcdef123" https://x`, `${http} -H "X-Api-Key: ***" https://x`],
+    [`${http} -u admin:hunter2 https://x`, `${http} -u admin:*** https://x`],
+    [`${http} https://x -d '{"password":"hunter2","user":"a"}'`, `${http} https://x -d '{"password":"***","user":"a"}'`],
     [`tool --api-key ${fake('sk-', 20)} --region x`, 'tool --api-key *** --region x'],
     ['tool --token=abc123 run', 'tool --token=*** run'],
     ['aws configure set --secret-access-key abc', 'aws configure set --secret-access-key ***'],
@@ -152,7 +152,7 @@ test('secrets in command lines are masked before they leave the machine', () => 
     ['PASSWORD=x TOKEN=abc ./run', 'PASSWORD=*** TOKEN=*** ./run'],
     ['docker run -e PASSWORD=x -e DB_PASS=y img', 'docker run -e PASSWORD=*** -e DB_PASS=*** img'],
     ['python3 a.py api_key=abc', 'python3 a.py api_key=***'],
-    [`${curl} "https://x/y?api_key=abc&n=1"`, `${curl} "https://x/y?api_key=***&n=1"`],
+    [`${http} "https://x/y?api_key=abc&n=1"`, `${http} "https://x/y?api_key=***&n=1"`],
     ['git clone https://me:pw@host/repo', 'git clone https://***@host/repo'],
     ['mysql -u root -pS3cret db', 'mysql -u root -p*** db'],
     ['sshpass -p hunter2 ssh h', 'sshpass -p *** ssh h'],
