@@ -299,7 +299,7 @@ export function backfillSessionTitles(sessions, now = Date.now()) {
   const cutoff = now - BACKFILL_DAYS * 86400_000;
   const recent = sessions
     .filter((s) => s.runtime === 'claude' && !s.parentSessionId && s._untitled && s._filePath
-      && Date.parse(s.lastActive) >= cutoff)
+      && Date.parse(s.lastActive) >= cutoff && !getAutoTitle(s.nativeSessionId))
     .sort((a, b) => String(b.lastActive).localeCompare(String(a.lastActive)));
   for (const s of recent) considerSessionTitle(s.nativeSessionId, s._filePath, { backfill: true });
   return recent.length;

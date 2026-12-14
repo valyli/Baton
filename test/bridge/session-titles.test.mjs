@@ -243,6 +243,7 @@ test('live sessions jump the backfill queue and backfill only takes recent untit
   const { startSessionTitles } = await import('../../bridge/session-titles.mjs');
   const started = startSessionTitles({ deviceName: 'test' });
   started.consider = (id, file, options) => picked.push([id, options.backfill]);
+  setAutoTitle('done', 'Already titled');
   assert.equal(backfillSessionTitles([
     session('recent'),
     session('newer', { lastActive: '2026-12-13T00:00:00Z' }),
@@ -250,7 +251,8 @@ test('live sessions jump the backfill queue and backfill only takes recent untit
     session('stale', { lastActive: '2026-10-01T00:00:00Z' }),
     session('child', { parentSessionId: 'recent' }),
     session('codex', { runtime: 'codex' }),
-  ], now), 2);
+    session('done'),
+  ], now), 2, 'the count logged at startup is only what still needs a title');
   assert.deepEqual(picked, [['newer', true], ['recent', true]]);
 });
 
