@@ -42,6 +42,39 @@ export function scanJsonlLines(filePath, onLine, options = {}) {
   }
 }
 
+// CC appends one JSON record per line. A write cut short (disk full, crash) leaves a line
+// that never parses, and CC's next append lands on the same line. Only a line without its
+// newline can still be mid-write: `complete` lines that fail are skipped, keeping the whole
+// record appended after the cut-off part.
+export function parseJsonlLine(line, complete) {
+  try { return { record: JSON.parse(line) }; } catch {}
+  if (!complete) return { incomplete: true };
+  return { record: recoverAppendedRecord(line), corrupt: true };
+}
+
+export function logCorruptLine(sessionId, index, recovered) {
+  console.warn(`[sync] ${String(sessionId).slice(0, 8)}: line ${index + 1} was cut off mid-write, skipped`
+    + (recovered ? ' (kept the record appended after it)' : ''));
+}
+
+const MAX_RECOVERY_TRIES = 2000;
+
+// Rightmost first: a suffix starting inside the appended record still has that record's
+// closing braces after it and fails, so the first suffix that parses is the record itself.
+function recoverAppendedRecord(line) {
+  let from = line.length;
+  for (let tries = 0; tries < MAX_RECOVERY_TRIES; tries++) {
+    const start = line.lastIndexOf('{"', from - 1);
+    if (start <= 0) return null;
+    try {
+      const record = JSON.parse(line.slice(start));
+      return record && typeof record === 'object' && typeof record.type === 'string' ? record : null;
+    } catch {}
+    from = start;
+  }
+  return null;
+}
+
 const SDK_ENTRYPOINT = Buffer.from('"entrypoint":"sdk-cli"');
 const CLI_ENTRYPOINT = Buffer.from('"entrypoint":"cli"    ');
 const RESUME_HEAD_BYTES = 64 * 1024;

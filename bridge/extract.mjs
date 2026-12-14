@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { post, postRequired } from './http.mjs';
 import { VALID_TYPES, MAX_POST_BYTES, DDB_ITEM_LIMIT, BRIDGE_HOME } from './config.mjs';
 import { stripToolResultBase64, toolPreview, toolPreviews } from './tool-preview.mjs';
+import { logCorruptLine, parseJsonlLine } from './jsonl.mjs';
 
 // Track sync position: sessionId → line number (the watcher's per-session read watermark).
 export const synced = new Map();
@@ -211,16 +212,21 @@ export async function extractClaudeMessages(filePath, sessionId, options = {}) {
   const startLine = options.startLine ?? watermarks.get(sessionId) ?? 0;
   if (!fs.existsSync(filePath)) return { messages: [], nextLine: startLine };
   const lines = fs.readFileSync(filePath, 'utf-8').split('\n');
-  if (lines.at(-1) === '') lines.pop();
+  const endsWithNewline = lines.at(-1) === '';
+  if (endsWithNewline) lines.pop();
   const newMsgs = [];
   const metaUuids = new Set();
   const metaIdx = {}; // type → index in newMsgs (keep only latest per type)
 
+  let nextLine = lines.length;
   for (let i = Math.min(startLine, lines.length); i < lines.length; i++) {
     if (!lines[i].trim()) continue;
-    let msg;
-    try { msg = JSON.parse(lines[i]); } catch { continue; }
-    msg = normalizeClaudeQueuedInput(msg);
+    const parsed = parseJsonlLine(lines[i], endsWithNewline || i < lines.length - 1);
+    // Still being written: the watcher picks it up from here once it is complete.
+    if (parsed.incomplete) { nextLine = i; break; }
+    if (parsed.corrupt) logCorruptLine(sessionId, i, parsed.record);
+    if (!parsed.record) continue;
+    let msg = normalizeClaudeQueuedInput(parsed.record);
     if (!VALID_TYPES.has(msg.type)) continue;
     if ((msg.isMeta || msg.isCompactSummary) && msg.type === 'user') {
       if (!isClaudeLocalCommandCaveat(msg)) metaUuids.add(msg.uuid);
@@ -238,7 +244,7 @@ export async function extractClaudeMessages(filePath, sessionId, options = {}) {
     newMsgs.push(extracted);
   }
 
-  return { messages: newMsgs, nextLine: lines.length };
+  return { messages: newMsgs, nextLine };
 }
 
 export async function uploadMessages(sessionId, messages, options = {}) {
