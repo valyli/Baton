@@ -95,6 +95,7 @@ DEVICE_LIST_ATTRIBUTE_NAMES = {
     "#os": "os",
     "#projects": "projectCount",
     "#last": "lastActive",
+    "#titles": "titleStatus",
 }
 DEVICE_LIST_PROJECTION = ", ".join(DEVICE_LIST_ATTRIBUTE_NAMES)
 
@@ -497,6 +498,12 @@ async def get_devices(request: Request):
             "lastActive": item.get("lastActive", ""),
             "online": name in online_devices,
         })
+        if item.get("titleStatus"):
+            devices[-1]["titleStatus"] = {
+                "error": item["titleStatus"].get("error", ""),
+                "failures": int(item["titleStatus"].get("failures", 0)),
+                "since": item["titleStatus"].get("since", ""),
+            }
     devices.sort(key=lambda x: x["lastActive"], reverse=True)
     return {"devices": devices}
 

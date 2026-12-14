@@ -458,6 +458,8 @@ Get all devices under the current account.
 - `needsInputCount`: sessions with `status="needs_input"`
 - `lastActive`: most recent session's lastActive on this device
 - `online`: whether bridge WS is connected (checks Connections table for role=bridge with matching deviceName)
+- `titleStatus` (only while failing): `{ error, failures, since }` from the Bridge's automatic
+  Session titles; Settings shows it. See `docs/session-auto-titles.md`.
 - Sorted by `lastActive` descending
 
 ---

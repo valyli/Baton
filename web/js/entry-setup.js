@@ -12,6 +12,7 @@ import { initMobileNotifications, mountNotificationSettings } from './mobile-not
 import { mountTextSizeSettings } from './text-size-settings.js';
 import { mountVoiceSettings } from './voice-mode.js';
 import { mountSessionOrgSettings } from './session-org.js';
+import { mountSessionTitleStatus } from './session-title-status.js';
 import { initPageZoomShortcuts } from './page-zoom.js';
 
 initMacosTabs();
@@ -30,6 +31,7 @@ setNativeTabTitle('Settings');
   mountNotificationSettings();
   mountVoiceSettings();
   mountSessionOrgSettings();
+  mountSessionTitleStatus();
   void initMobileNotifications();
   mountThemeSettings();
 

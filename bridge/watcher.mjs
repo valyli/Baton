@@ -28,6 +28,7 @@ import {
 } from './ws.mjs';
 import { defineRuntimeWatcher } from './watcher-adapter.mjs';
 import { trackAgentSession } from './agent-counts.mjs';
+import { considerSessionTitle } from './session-titles.mjs';
 import {
   claudeSubagentParentSessionId,
   claudeSubagentEnded,
@@ -327,6 +328,7 @@ async function readAndSend(config, filename, sessionId, enqueue) {
   }
 
   if (lastLine === 0) await uploadMessages(sessionId, [], { historyComplete: true });
+  if (lastParsedLine > lastLine) considerSessionTitle(sessionId, filePath, { titled: metadata.titled });
 
   const forceActivity = !!parentUpdate
     || (gotActivity && activitySyncDue(_lastActivitySyncAt, sessionId));

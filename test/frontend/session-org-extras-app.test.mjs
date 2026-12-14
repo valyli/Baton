@@ -30,7 +30,7 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
   const document = window.document;
   window.Element.prototype.scrollTo = function () {};
   Object.assign(globalThis, {
-    window, document, navigator: window.navigator,
+    window, document,
     location: window.location, history: window.history,
     localStorage: window.localStorage, sessionStorage: window.sessionStorage,
     Element: window.Element, HTMLElement: window.HTMLElement, Node: window.Node, CSS: window.CSS,
@@ -38,6 +38,8 @@ test('group colours, unread dots, group order, ∧ / ∨ and a group for a new s
     requestAnimationFrame: function (fn) { return setTimeout(fn, 0); },
     cancelAnimationFrame: clearTimeout,
   });
+  // Node 21+ has a getter-only globalThis.navigator.
+  Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
   window.requestAnimationFrame = globalThis.requestAnimationFrame;
   window.cancelAnimationFrame = globalThis.cancelAnimationFrame;
   window.__APEEK_TEST__ = true;

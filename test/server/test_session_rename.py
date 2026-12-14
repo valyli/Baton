@@ -61,3 +61,51 @@ def test_title_sync_only_updates_existing_preview_without_touching_status(monkey
     assert writes[0]['UpdateExpression'] == 'SET preview = :name'
     assert writes[0]['ConditionExpression'] == 'attribute_exists(sk)'
     assert writes[0]['ExpressionAttributeValues'] == {':name': 'New title'}
+
+
+def test_auto_title_updates_preview_and_tells_every_app(monkeypatch):
+    import bridge_ws
+    writes, sent = [], []
+    monkeypatch.setattr(bridge_sync, '_tables', lambda: (
+        SimpleNamespace(update_item=lambda **kwargs: writes.append(kwargs)), None,
+    ))
+    monkeypatch.setenv('WS_API_ENDPOINT', 'https://ws')
+    monkeypatch.setattr(bridge_ws, '_query_connections',
+                        lambda account, role: [{'connectionId': 'a1'}, {'connectionId': 'a2'}] if role == 'app' else [])
+    monkeypatch.setattr(bridge_ws, '_post_to_connection',
+                        lambda endpoint, connection, payload: sent.append((connection, payload)))
+    request = bridge_sync.SessionTitleRequest(
+        deviceName='Mac', projectHash='project', sessionId=BODY['sessionId'], name='Short title', auto=True,
+    )
+    assert asyncio.run(bridge_sync.update_session_title(request, SimpleNamespace(headers={'x-api-key': 'key'}))) == {'ok': True}
+    assert writes[0]['ExpressionAttributeValues'] == {':name': 'Short title'}
+    assert [connection for connection, _ in sent] == ['a1', 'a2']
+    assert sent[0][1] == {
+        'action': 'session_title_changed', 'sessionId': BODY['sessionId'], 'projectHash': 'project',
+        'device': 'Mac', 'name': 'Short title', 'auto': True,
+    }
+    sent.clear()
+    plain = bridge_sync.SessionTitleRequest(
+        deviceName='Mac', projectHash='project', sessionId=BODY['sessionId'], name='Renamed',
+    )
+    asyncio.run(bridge_sync.update_session_title(plain, SimpleNamespace(headers={'x-api-key': 'key'})))
+    assert sent == []  # renames already notify through the rename_session reply path
+
+
+def test_title_status_sets_and_clears_the_device_row(monkeypatch):
+    writes = []
+    monkeypatch.setattr(bridge_sync, '_tables', lambda: (
+        SimpleNamespace(update_item=lambda **kwargs: writes.append(kwargs)), None,
+    ))
+    headers = SimpleNamespace(headers={'x-api-key': 'key'})
+    failing = bridge_sync.TitleStatusRequest(
+        deviceName='Mac', ok=False, error='model is invalid', failures=3, since='2026-12-14T00:00:00Z',
+    )
+    assert asyncio.run(bridge_sync.update_title_status(failing, headers)) == {'ok': True}
+    assert writes[0]['Key']['sk'] == 'DEV#Mac'
+    assert writes[0]['ExpressionAttributeValues'][':status'] == {
+        'ok': False, 'error': 'model is invalid', 'failures': 3, 'since': '2026-12-14T00:00:00Z',
+    }
+    asyncio.run(bridge_sync.update_title_status(bridge_sync.TitleStatusRequest(deviceName='Mac', ok=True), headers))
+    assert writes[1]['UpdateExpression'] == 'REMOVE titleStatus'
+    assert writes[1]['ConditionExpression'] == 'attribute_exists(sk)'

@@ -8,6 +8,7 @@ import {
 } from './runtime-registry.mjs';
 import { pendingInteractionDetail, poolOwns } from './ws.mjs';
 import { rebuildAgentCounts } from './agent-counts.mjs';
+import { sessionTitleStatus } from './session-titles.mjs';
 
 const INITIAL_SYNC_WINDOW_MS = 86400_000;
 
@@ -59,6 +60,9 @@ export function buildCatalogAggregates(sessions, runtimeCapabilities = {}) {
     lastActive: deviceLastActive,
     runtimeCapabilities,
   };
+  // The catalog rewrites the device row; carry a live title failure across it.
+  const titleStatus = sessionTitleStatus();
+  if (titleStatus) deviceAggregate.titleStatus = titleStatus;
   return { deviceAggregate, projectAggregates };
 }
 
@@ -67,7 +71,7 @@ export function isRecentSession(lastActive, now = Date.now()) {
 }
 
 function publicSession(session) {
-  const { _filePath, _lineCount, _provisional, ...item } = session;
+  const { _filePath, _lineCount, _provisional, _untitled, ...item } = session;
   return item;
 }
 

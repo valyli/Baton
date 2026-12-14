@@ -10,6 +10,7 @@ import {
 } from './runtime-capabilities.mjs';
 import { runExecutable } from './platform.mjs';
 import { attachmentPreviewText } from './attachments.mjs';
+import { getAutoTitle } from './session-title-store.mjs';
 
 // Mirrors CC's SKIP_FIRST_PROMPT_PATTERN (sessionStorage.ts).
 const SKIP_FIRST_PROMPT = /^(?:\s*<[a-z][\w-]*[\s>]|\[Request interrupted by user[^\]]*\])/;
@@ -135,6 +136,7 @@ export function getSessionMetadata(filePath, options = {}) {
       preview: previewText(
         customTitle
         || aiTitle
+        || getAutoTitle(sessionId)
         || summary
         || indexedFirstPrompt
         || firstUserMsg
@@ -142,6 +144,8 @@ export function getSessionMetadata(filePath, options = {}) {
       ),
       model,
       lineCount,
+      // CC wrote its own title (VS Code ai-title or /rename); Baton never titles these.
+      titled: !!(customTitle || aiTitle),
       ...(options.includeFirstPromptLine ? { firstPromptLine } : {}),
       ...(options.includeStatus ? { status } : {}),
     };

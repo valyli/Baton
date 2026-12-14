@@ -683,8 +683,11 @@ function toggleBreadcrumbExpand(nav) {
   requestAnimationFrame(function () { updateBreadcrumbTruncation(nav); });
 }
 
+// Renames are tier 4; a Bridge auto title (message.auto) ranks with CC's ai-title (tier 3).
 function applySessionTitle(message) {
   if (!message.name || !message.sessionId || !message.device || !message.projectHash) return;
+  var isOpen = state.appState.session === message.sessionId;
+  if (message.auto && isOpen && (state._titleTier || 0) > 3) return;
   var listKey = 'sessions:' + message.device + ':' + message.projectHash;
   var entry = _listPages.peek(listKey);
   entry?.items.forEach(function (session) {
@@ -704,10 +707,10 @@ function applySessionTitle(message) {
     if (thread.sessionId === message.sessionId) thread.preview = message.name;
   });
   if (state.rootSessionId === message.sessionId) state.rootSessionPreview = message.name;
-  if (state.appState.session === message.sessionId) {
+  if (isOpen) {
     state.appState.sessionPreview = message.name;
-    state._titleTier = 4;
-    state._titleRename = { sessionId: message.sessionId, name: message.name };
+    state._titleTier = message.auto ? 3 : 4;
+    if (!message.auto) state._titleRename = { sessionId: message.sessionId, name: message.name };
   }
   updateBreadcrumb();
   saveNav();

@@ -100,6 +100,13 @@ class RuntimeCapability(BaseModel):
     version: str = ""
 
 
+class TitleStatus(BaseModel):
+    ok: bool = False
+    error: str = Field(default="", max_length=500)
+    failures: int = 0
+    since: str = ""
+
+
 class DeviceAggregate(BaseModel):
     sessionCount: int = 0
     projectCount: int = 0
@@ -107,6 +114,7 @@ class DeviceAggregate(BaseModel):
     idleCount: int = 0
     lastActive: str = ""
     runtimeCapabilities: Dict[str, RuntimeCapability] = Field(default_factory=dict)
+    titleStatus: Optional[TitleStatus] = None
 
 
 class ProjectAggregate(BaseModel):
@@ -167,6 +175,12 @@ class SessionTitleRequest(BaseModel):
     projectHash: str = Field(min_length=1)
     sessionId: str = Field(min_length=1)
     name: str = Field(min_length=1, max_length=200)
+    # Bridge-generated title for an untitled session (not a rename).
+    auto: bool = False
+
+
+class TitleStatusRequest(TitleStatus):
+    deviceName: str = Field(min_length=1)
 
 
 @bridge_router.post('/session-title')
@@ -187,6 +201,49 @@ async def update_session_title(req: SessionTitleRequest, raw: Request):
         if error.response['Error']['Code'] == 'ConditionalCheckFailedException':
             raise HTTPException(status_code=404, detail='Session not found') from error
         raise
+    if req.auto:
+        _broadcast_session_title(account_id, {
+            'action': 'session_title_changed', 'sessionId': req.sessionId,
+            'projectHash': req.projectHash, 'device': req.deviceName, 'name': name, 'auto': True,
+        })
+    return {'ok': True}
+
+
+def _broadcast_session_title(account_id: str, notification: dict):
+    endpoint = os.environ.get('WS_API_ENDPOINT', '')
+    if not endpoint:
+        return
+    try:
+        from bridge_ws import _query_connections, _post_to_connection
+        for app in _query_connections(account_id, 'app'):
+            _post_to_connection(endpoint, app['connectionId'], notification)
+    except Exception as e:
+        print(f'session title notification failed: {e}')
+
+
+@bridge_router.post('/title-status')
+async def update_title_status(req: TitleStatusRequest, raw: Request):
+    """Shown in Settings so a broken title model is never silent; ok clears it."""
+    account_id = _hash_key(raw.headers.get('x-api-key', ''))
+    sessions_table, _ = _tables()
+    key = {'accountId': account_id, 'sk': f'DEV#{req.deviceName}'}
+    try:
+        if req.ok:
+            sessions_table.update_item(
+                Key=key, UpdateExpression='REMOVE titleStatus',
+                ConditionExpression='attribute_exists(sk)',
+            )
+        else:
+            sessions_table.update_item(
+                Key=key, UpdateExpression='SET titleStatus = :status',
+                ConditionExpression='attribute_exists(sk)',
+                ExpressionAttributeValues={':status': {
+                    'ok': False, 'error': req.error, 'failures': req.failures, 'since': req.since,
+                }},
+            )
+    except ClientError as error:
+        if error.response['Error']['Code'] != 'ConditionalCheckFailedException':
+            raise
     return {'ok': True}
 
 
@@ -547,6 +604,8 @@ async def sync_sessions(req: SyncSessionsRequest, raw: Request):
                 runtime: capability.model_dump(exclude_none=True)
                 for runtime, capability in req.device.runtimeCapabilities.items()
             }
+        if req.device.titleStatus and not req.device.titleStatus.ok:
+            device_item["titleStatus"] = req.device.titleStatus.model_dump()
         sessions_table.put_item(Item=device_item)
         with sessions_table.batch_writer() as batch:
             for p in req.projects:

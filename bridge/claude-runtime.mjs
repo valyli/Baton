@@ -111,6 +111,7 @@ export function discoverClaudeSessions(options = {}) {
         ...backgroundStatus(getSessionStatus(nativeSessionId, filePath, runningInfo), nativeSessionId, runningInfo),
         _filePath: filePath,
         _lineCount: metadata.lineCount,
+        _untitled: !metadata.titled,
       };
       const children = discoverClaudeSubagents(projectDir, session, { now: options.now });
       if (!metadata.preview && !children.length) continue;

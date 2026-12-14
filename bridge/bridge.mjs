@@ -19,6 +19,7 @@ import { startRuntimeWatchers } from './runtime-watcher-registry.mjs';
 import { closeTerminalsForUpdate, initWs, shutdownInteractions, setUpdateChecker, wsSendWhenConnected } from './ws.mjs';
 import { loadSynced, saveSynced } from './extract.mjs';
 import { BRIDGE_VERSION } from './version.mjs';
+import { backfillSessionTitles, startSessionTitles } from './session-titles.mjs';
 import {
   cleanupStagedBridge,
   cleanupUpdateWorkspace,
@@ -158,4 +159,10 @@ async function checkUpdate() {
 checkUpdate();
 setUpdateChecker(checkUpdate);
 
+startSessionTitles(CONFIG);
 startRuntimeWatchers(CONFIG, { initialSessions: initialSync?.sessions || [] });
+// Old untitled sessions wait a minute so startup work finishes first; one at a time.
+setTimeout(() => {
+  const count = backfillSessionTitles(initialSync?.sessions || []);
+  if (count) console.log(`[titles] ${count} untitled sessions from the last 30 days queued`);
+}, 60_000).unref();

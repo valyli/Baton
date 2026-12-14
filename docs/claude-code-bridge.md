@@ -38,7 +38,8 @@ The current startup coordinator discovers all registered runtime adapters, merge
 and computes Device/Project aggregates once. The steps below describe the Claude-specific part.
 
 1. Scan `~/.claude/projects/` → collect ALL session metadata. Preview order:
-   `custom-title` → `ai-title` → `summary` → first prompt → `last-prompt`;
+   `custom-title` → `ai-title` → Baton auto title (`docs/session-auto-titles.md`) → `summary` →
+   first prompt → `last-prompt`;
    `~/.claude/history.jsonl` preserves the original first prompt, including slash commands.
    This is Baton's rule, not CC's: the CC resume list prefers `last-prompt` over the first
    prompt (verified in 2.1.316), but Baton names a Session by its first prompt. The open-Session

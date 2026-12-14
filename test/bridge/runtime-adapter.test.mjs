@@ -192,6 +192,7 @@ test('Claude metadata scan returns preview, latest model, and line count in one 
       preview: 'First prompt',
       model: 'claude-test',
       lineCount: 2,
+      titled: false,
     });
     fs.appendFileSync(filePath, JSON.stringify({
       type: 'user', message: { content: 'Later prompt' },

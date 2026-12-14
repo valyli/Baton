@@ -77,6 +77,8 @@
   .voice-settings[hidden] { display: none; }
   .voice-settings h2 { margin: 0; }
   .voice-settings .hint { margin: 0; }
+  .session-title-status { white-space: pre-line; }
+  .session-title-status.failing { color: var(--warning); }
   .session-org-status { color: var(--danger); }
   .session-org-status:empty { display: none; }
   .switch { appearance: none; -webkit-appearance: none; flex: 0 0 auto; width: 44px; height: 26px; margin: 0; border-radius: 13px; background: var(--switch-track); position: relative; cursor: pointer; transition: background .15s; }
@@ -174,6 +176,13 @@
   </div>
   <p class="hint">Finished Sessions not in a group move to Archived after this many days without activity. Opening one brings it back.</p>
   <p class="hint session-org-status" role="status"></p>
+</div>
+<div id="sessionTitleSettings" class="section">
+  <div class="setting-row">
+    <strong>Session titles</strong>
+  </div>
+  <p class="hint">Sessions without a title get a short one after the first reply, made by the model your Claude Code is set to use.</p>
+  <p class="hint session-title-status" role="status"></p>
 </div>
 <div id="voiceSettings" class="section voice-settings" hidden>
   <h2>Voice</h2>
