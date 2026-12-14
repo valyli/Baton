@@ -104,8 +104,9 @@ export function getSessionMetadata(filePath, options = {}) {
     let firstPromptLine = -1;
     let model = '';
     let status = null;
+    let lastLineUnfinished = false;
 
-    const lineCount = scanJsonlLines(filePath, (line, index) => {
+    const lineCount = scanJsonlLines(filePath, (line, index, complete) => {
       if (!line.trim()) return;
       try {
         const msg = JSON.parse(line);
@@ -122,7 +123,9 @@ export function getSessionMetadata(filePath, options = {}) {
         }
         if (msg.type === 'assistant' && msg.message?.model) model = msg.message.model;
         if (options.includeStatus) status = statusFromEntry(msg) || status;
-      } catch {}
+      } catch {
+        lastLineUnfinished = !complete;
+      }
     });
     const sessionId = path.basename(filePath, '.jsonl');
     const hasFirstPrompt = Object.prototype.hasOwnProperty.call(options, 'firstPrompt');
@@ -143,7 +146,8 @@ export function getSessionMetadata(filePath, options = {}) {
         || lastPrompt,
       ),
       model,
-      lineCount,
+      // Same convention as countClaudeJsonlLines.
+      lineCount: lastLineUnfinished ? lineCount - 1 : lineCount,
       // CC wrote its own title (VS Code ai-title or /rename); Baton never titles these.
       titled: !!(customTitle || aiTitle),
       ...(options.includeFirstPromptLine ? { firstPromptLine } : {}),

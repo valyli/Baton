@@ -5,7 +5,7 @@ import path from 'path';
 import os from 'os';
 import crypto from 'crypto';
 import { spawn } from 'child_process';
-import { uploadMessages, extractForApp, truncateToBytes, synced, countJsonlLines } from './extract.mjs';
+import { uploadMessages, extractForApp, truncateToBytes, synced, countJsonlLines, countClaudeJsonlLines } from './extract.mjs';
 import {
   projectHashToPath,
   getDaemonRunningSessionIds,
@@ -1761,7 +1761,7 @@ async function handleHeadlessSend(
   // Baseline synced to the current jsonl length before this turn appends — else an old session with no synced entry gets its whole history re-pushed by the watcher (flicker). App already has history via REST.
   if (!synced.has(sessionId)) {
     const fp = _claudeRuntime.findSessionFile(sessionId);
-    if (fp) { try { synced.set(sessionId, countJsonlLines(fp)); } catch {} }
+    if (fp) { try { synced.set(sessionId, countClaudeJsonlLines(fp)); } catch {} }
   }
 
   const liveTurnId = reservedTurnId || resolveTurnId(sessionId, turnId);

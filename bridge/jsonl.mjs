@@ -22,7 +22,7 @@ export function scanJsonlLines(filePath, onLine, options = {}) {
         pending.push(text.slice(start, newline));
         let line = pending.length === 1 ? pending[0] : pending.join('');
         if (line.endsWith('\r')) line = line.slice(0, -1);
-        onLine(line, lineNumber++);
+        onLine(line, lineNumber++, true);
         pending = [];
         start = newline + 1;
       }
@@ -34,7 +34,7 @@ export function scanJsonlLines(filePath, onLine, options = {}) {
     if (pending.length > 0) {
       let line = pending.length === 1 ? pending[0] : pending.join('');
       if (line.endsWith('\r')) line = line.slice(0, -1);
-      onLine(line, lineNumber++);
+      onLine(line, lineNumber++, false);
     }
     return lineNumber;
   } finally {
@@ -68,7 +68,9 @@ function recoverAppendedRecord(line) {
     if (start <= 0) return null;
     try {
       const record = JSON.parse(line.slice(start));
-      return record && typeof record === 'object' && typeof record.type === 'string' ? record : null;
+      // CC's own records carry a sessionId or uuid; a nested block ({"type":"text"…}) does not.
+      return record && typeof record === 'object' && typeof record.type === 'string'
+        && (typeof record.sessionId === 'string' || typeof record.uuid === 'string') ? record : null;
     } catch {}
     from = start;
   }

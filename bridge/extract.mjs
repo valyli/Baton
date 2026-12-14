@@ -54,6 +54,14 @@ export function countJsonlLines(filePath) {
   if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
   return lines.length;
 }
+// Claude transcripts: a last line CC is still writing is not counted, so a watermark taken
+// now reads it once it is finished (the watcher never re-reads a line below its watermark).
+export function countClaudeJsonlLines(filePath) {
+  const lines = fs.readFileSync(filePath, 'utf-8').split('\n');
+  const last = lines.pop();
+  if (last && !parseJsonlLine(last, false).incomplete) lines.push(last);
+  return lines.length;
+}
 
 const TRUNC_MARK = '\n…[truncated]';
 

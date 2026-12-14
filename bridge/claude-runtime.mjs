@@ -3,7 +3,7 @@ import path from 'path';
 import { CLAUDE_PROJECTS } from './config.mjs';
 import {
   extractClaudeMessages,
-  countJsonlLines,
+  countClaudeJsonlLines,
 } from './extract.mjs';
 import {
   findSessionFile,
@@ -264,7 +264,7 @@ export const claudeRuntime = defineRuntimeAdapter({
   },
 
   baselineToEnd(session, context) {
-    const lineCount = session._lineCount ?? countJsonlLines(session._filePath);
+    const lineCount = session._lineCount ?? countClaudeJsonlLines(session._filePath);
     context.watermarks.set(context.storageSessionId, lineCount);
   },
 

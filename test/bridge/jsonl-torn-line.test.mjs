@@ -8,14 +8,16 @@ import { fileURLToPath } from 'node:url';
 import { parseJsonlLine } from '../../bridge/jsonl.mjs';
 
 const SID = '93939393-9393-4939-8939-939393939393';
+const SID2 = '94949494-9494-4949-8949-949494949494';
 const user = (uuid, text) => ({ type: 'user', uuid, message: { role: 'user', content: text } });
 const assistant = (uuid, text) => ({ type: 'assistant', uuid, message: { role: 'assistant', content: [{ type: 'text', text }] } });
 // What a disk-full append left on 12/14: a record cut off inside a multi-byte character,
 // with CC's next record appended on the same line.
-const cutOff = (record, next) => {
+const half = (record) => {
   const bytes = Buffer.from(JSON.stringify(record));
-  return Buffer.concat([bytes.subarray(0, bytes.indexOf(Buffer.from('现')) + 1), Buffer.from(JSON.stringify(next))]).toString('utf8');
+  return bytes.subarray(0, bytes.indexOf(Buffer.from('现')) + 1);
 };
+const cutOff = (record, next) => Buffer.concat([half(record), Buffer.from(JSON.stringify(next))]).toString('utf8');
 
 test('a whole line parses as one record', () => {
   assert.deepEqual(parseJsonlLine('{"type":"user","uuid":"u1"}', true), { record: { type: 'user', uuid: 'u1' } });
@@ -26,7 +28,7 @@ test('an unparsable line without its newline is still being written', () => {
 });
 
 test('a cut-off line keeps the whole record appended after it', () => {
-  const next = { type: 'queue-operation', operation: 'enqueue', content: { a: [{ b: 1 }] }, uuid: 'q1' };
+  const next = { type: 'queue-operation', operation: 'enqueue', content: { a: [{ b: 1 }] }, sessionId: SID };
   const line = cutOff({ type: 'last-prompt', lastPrompt: '给客户看的。现在有人想抢这个方向' }, next);
   assert.ok(line.includes('�'));
   assert.deepEqual(parseJsonlLine(line, true), { record: next, corrupt: true });
@@ -38,6 +40,9 @@ test('a cut-off line with nothing whole after it is skipped', () => {
   // A nested object at the end of the cut-off part is not a record.
   assert.deepEqual(parseJsonlLine('{"type":"x","a":[{"b":1},{"c":2}]', true), { record: null, corrupt: true });
   assert.deepEqual(parseJsonlLine('garbage', true), { record: null, corrupt: true });
+  // Nor is a whole content block left at the end of a cut-off record.
+  assert.deepEqual(parseJsonlLine('{"type":"assistant","message":{"content":[{"type":"text","text":"hi"}', true),
+    { record: null, corrupt: true });
 });
 
 test('the watcher and a full resync read past a cut-off line in the middle of a transcript', { skip: process.platform !== 'linux' }, (t) => {
@@ -49,6 +54,12 @@ test('the watcher and a full resync read past a cut-off line in the middle of a 
     cutOff({ type: 'last-prompt', lastPrompt: '现在什么情况' }, user('u2', 'appended on the cut-off line')),
     JSON.stringify(assistant('a2', 'reply two')),
     JSON.stringify(user('u3', '现在什么情况？')),
+  ];
+  const halfLine = half({ type: 'last-prompt', lastPrompt: '现在什么情况', sessionId: SID2 }).toString('utf8');
+  const subagentLines = [
+    JSON.stringify(user('s1', 'task')),
+    cutOff({ type: 'assistant', message: { content: [{ type: 'text', text: '现在' }] } }, assistant('s2', 'after the cut')),
+    JSON.stringify(assistant('s3', 'done')),
   ];
   const result = spawnSync(process.execPath, ['--input-type=module'], {
     cwd: fileURLToPath(new URL('../../', import.meta.url)),
@@ -62,7 +73,8 @@ test('the watcher and a full resync read past a cut-off line in the middle of a 
       import { createServer } from 'node:http';
       import { CLAUDE_PROJECTS } from './bridge/config.mjs';
       import { initHttp } from './bridge/http.mjs';
-      import { extractClaudeMessages, synced } from './bridge/extract.mjs';
+      import { countClaudeJsonlLines, extractClaudeMessages, synced } from './bridge/extract.mjs';
+      import { getSessionMetadata } from './bridge/session.mjs';
       import { createClaudeFileQueue } from './bridge/watcher.mjs';
       import { knownProjects, recentSessions } from './bridge/sync.mjs';
       import { claudeRuntime } from './bridge/claude-runtime.mjs';
@@ -124,6 +136,34 @@ test('the watcher and a full resync read past a cut-off line in the middle of a 
         assert.deepEqual(startup, []);
         assert.equal(claudeRuntime.shouldSkipInitial({ ...session, _lineCount: 6 }, context), true);
         assert.equal(claudeRuntime.shouldSkipInitial({ ...session, _lineCount: undefined }, context), true);
+
+        // The order on 12/14: the file ends in a record cut off mid-write; the line count a send
+        // baselines to leaves it out, so the record CC appends to that line is still read.
+        const id2 = '${SID2}';
+        const file2 = path.join(CLAUDE_PROJECTS, '-torn', id2 + '.jsonl');
+        fs.writeFileSync(file2, lines.slice(0, 2).join('\\n') + '\\n' + ${JSON.stringify(halfLine)});
+        assert.equal(countClaudeJsonlLines(file2), 2);
+        assert.equal(getSessionMetadata(file2, { firstPrompt: '' }).lineCount, 2);
+        recentSessions.add(id2);
+        synced.set(id2, countClaudeJsonlLines(file2));
+        const before = uploaded().length;
+        await enqueue(path.join('-torn', id2 + '.jsonl'), id2);
+        assert.equal(synced.get(id2), 2);
+        fs.appendFileSync(file2, JSON.stringify({ type: 'user', uuid: 'u5', message: { role: 'user', content: '还在吗' } }) + '\\n');
+        await enqueue(path.join('-torn', id2 + '.jsonl'), id2);
+        assert.deepEqual(uploaded().slice(before), ['u5']);
+        assert.equal(synced.get(id2), 3);
+
+        // A subagent transcript reads past a cut-off line too.
+        const child = id + ':subagent:agent-t1';
+        const subagentFile = path.join(CLAUDE_PROJECTS, '-torn', id, 'subagents', 'agent-t1.jsonl');
+        fs.mkdirSync(path.dirname(subagentFile), { recursive: true });
+        fs.writeFileSync(subagentFile, ${JSON.stringify(subagentLines)}.join('\\n') + '\\n');
+        synced.set(child, 1);
+        const beforeChild = uploaded().length;
+        await enqueue(path.join('-torn', id, 'subagents', 'agent-t1.jsonl'), child);
+        assert.deepEqual(uploaded().slice(beforeChild), ['s2', 's3']);
+        assert.equal(synced.get(child), 3);
       } finally {
         server.closeAllConnections();
         await new Promise(resolve => server.close(resolve));
@@ -132,4 +172,5 @@ test('the watcher and a full resync read past a cut-off line in the middle of a 
   });
   assert.equal(result.status, 0, `${result.error || ''}\n${result.stdout}\n${result.stderr}`);
   assert.match(result.stderr, /line 3 was cut off mid-write, skipped \(kept the record appended after it\)/);
+  assert.match(result.stderr, /line 2 was cut off mid-write, skipped \(kept the record appended after it\)/);
 });

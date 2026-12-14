@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { CLAUDE_PROJECTS } from './config.mjs';
-import { countJsonlLines } from './extract.mjs';
+import { countClaudeJsonlLines } from './extract.mjs';
 import { getSessionMetadata } from './session.mjs';
 
 const MARKER = ':subagent:';
@@ -168,7 +168,7 @@ export function discoverClaudeSubagents(projectDir, parentSession, options = {})
       agentDepth: Number.isInteger(meta.spawnDepth) ? meta.spawnDepth : 1,
       canSend: false,
       _filePath: filePath,
-      _lineCount: metadata.lineCount ?? countJsonlLines(filePath),
+      _lineCount: metadata.lineCount ?? countClaudeJsonlLines(filePath),
     }];
   });
 }
