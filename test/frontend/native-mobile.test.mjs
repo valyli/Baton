@@ -224,7 +224,7 @@ test('file preview uses the shared back button before its filename', () => {
   assert.match(html, /<div class="file-modal-header">\s*<span id="fileBackButton" class="file-back-slot"><\/span>\s*<span id="fileOverlayTitle"/);
   assert.doesNotMatch(html, /file-modal-close/);
   assert.match(viewer, /import \{ mountBackButton \} from '\.\.\/components\/back-button\.js'/);
-  assert.match(viewer, /mountBackButton\(backSlot, function \(\) \{ closeFileViewer\(\); \}\)/);
+  assert.match(viewer, /mountBackButton\(backSlot, function \(\) \{ requestCloseFileViewer\(\); \}\)/);
   assert.match(css, /\.file-modal-header\s*\{[^}]*min-height:\s*44px;/s);
   assert.match(css, /html\.native-mobile \.file-modal-header\s*\{[^}]*padding:\s*var\(--sat, env\(safe-area-inset-top, 0px\)\) 8px 0 0;/s);
 });

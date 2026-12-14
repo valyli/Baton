@@ -12,7 +12,7 @@ test('file source and previews reuse the shared native edge-back layer', () => {
   assert.match(edgeBack, /export function registerEdgeBackLayer\(options\)/);
   assert.match(edgeBack, /gestureLayer\.foregroundSelectors/);
   assert.match(edgeBack, /gestureLayer\.navigateBack/);
-  assert.match(viewer, /registerEdgeBackLayer\(\{[\s\S]*navigateBack: closeFileViewer,[\s\S]*'#fileOverlay'/);
+  assert.match(viewer, /registerEdgeBackLayer\(\{[\s\S]*navigateBack: function \(\) \{ requestCloseFileViewer\(\); \},[\s\S]*'#fileOverlay'/);
   assert.match(viewer, /function openFile[\s\S]*_edgeBack\.activate\(\)/);
   assert.match(viewer, /function closeFileViewer\(options\) \{[\s\S]*?_edgeBack\.deactivate\(\)/);
   assert.match(viewer, /function setFileViewMode\(mode\)/);
@@ -84,7 +84,7 @@ test('Git status and the shared file viewer use two nested edge-back layers', ()
   assert.match(status, /underlaySelectors: function \(\) \{[\s\S]*return returnToFiles \? \['#projectFilesPage'\] : \[\]/);
   assert.match(
     viewer,
-    /registerEdgeBackLayer\(\{[\s\S]*navigateBack: closeFileViewer,[\s\S]*foregroundSelectors: \['#fileOverlay'\],[\s\S]*guardZIndex: 1001/,
+    /registerEdgeBackLayer\(\{[\s\S]*navigateBack: function \(\) \{ requestCloseFileViewer\(\); \},[\s\S]*foregroundSelectors: \['#fileOverlay'\],[\s\S]*guardZIndex: 1001/,
   );
   assert.match(diff, /import \{ closeFileViewer, openFile \} from '\.\.\/project\/file-viewer\.js'/);
   const edgeBack = readFileSync(

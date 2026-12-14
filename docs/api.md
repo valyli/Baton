@@ -1034,6 +1034,50 @@ operation answer `unsupported operation`.
 
 ---
 
+#### project_files: write
+
+Save an edit from the file viewer. Routed only to `device` (required), never to every Bridge
+with the same project.
+
+```json
+{ "action": "project_files", "operation": "write", "requestId": "<UUID>", "device": "MacBook-Pro",
+  "projectHash": "-Users-me-work-app", "path": "/Users/me/work/app/src/app.js",
+  "baseVersion": "<64 hex>", "force": false, "content": "..." }
+```
+
+Exactly one of `content` (the full text, when its JSON fits one WS frame: ≤ 24 KB) or
+`uploadKey` (an attachment key from `file-prepare`, for larger text up to 2 MB) is sent. The
+Bridge downloads an `uploadKey` like a chat attachment, saves it, and deletes its local copy.
+`path` is relative to the project or absolute; its real path must be inside the project, so
+links leaving it, home and filesystem-root views are refused. The current file must be a
+regular text file of at most 1 MB. Unless `force` is true, its SHA-256 must equal
+`baseVersion` (the `contentVersion` the `read` returned); otherwise the reply is
+`{ok:false, conflict:true, contentVersion}` and nothing is written. The new text is written to a
+temp file beside it with the original mode, then renamed over it; line endings are saved as sent.
+Success replies `{ok:true, path, size, contentVersion}`.
+
+`read` replies carry `editable: true` for files a `write` would accept (inside the project, not
+truncated); older Bridges send no flag, so the app shows no Edit button.
+
+---
+
+#### project_files: create
+
+Create an empty file or a folder on the files page. Routed only to `device` (required).
+
+```json
+{ "action": "project_files", "operation": "create", "requestId": "<UUID>", "device": "MacBook-Pro",
+  "projectHash": "-Users-me-work-app", "path": "src", "kind": "file", "name": "notes.md" }
+```
+
+`path` is the project-relative parent folder (`""` for the root) and must resolve inside the
+project. `kind` is `file` or `directory`; `name` is one path segment (no `/` or `\`, not `.` or
+`..`, at most 255 bytes). An existing name is an error (`A file or folder with this name already
+exists`); nothing is ever replaced. Success replies `{ok:true, kind, name, path}` with the new
+entry's project-relative path. Deleting and renaming are not offered.
+
+---
+
 #### request_file
 
 Ask the bridge to read a project file from the device's local disk and upload it to S3, so the app can view its actual content (highlighted) when the user clicks a file reference in a Read/Edit/Write tool node or an inline file link.

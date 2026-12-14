@@ -87,7 +87,7 @@ test('a file under home opens over its folder in the home view and is remembered
   assert.deepEqual(opened, [{
     context: { hash: '-home-u', name: '~' }, path: 'research/review', options: { highlight: 'REPORT.md' },
   }]);
-  assert.deepEqual(files, [['/home/u/research/review/REPORT.md', 'REPORT.md', '', null, { projectHash: '-home-u' }]]);
+  assert.deepEqual(files, [['/home/u/research/review/REPORT.md', 'REPORT.md', '', null, { projectHash: '-home-u', readOnly: true }]]);
   assert.deepEqual(goto.recentGotoPaths(), ['~/research/review/REPORT.md']);
 });
 

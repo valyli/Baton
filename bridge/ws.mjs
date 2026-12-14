@@ -962,7 +962,7 @@ async function handleMessage(msg) {
       await (await projectFilesModule()).handleLegacyFileRequest(msg, { send: wsSend });
       break;
     case 'project_files':
-      await (await projectFilesModule()).handleProjectFilesMessage(msg, { send: wsSend });
+      await (await projectFilesModule()).handleProjectFilesMessage(msg, { send: wsSend, config: _config });
       break;
     case 'git_status':
       await (await gitStatusModule()).handleGitStatusMessage(msg, { send: wsSend });

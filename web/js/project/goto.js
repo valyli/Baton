@@ -147,7 +147,8 @@ async function openPlace(place, type, line, projectHash, device) {
   var parts = view.path.split('/');
   var name = parts.pop();
   window.openProjectFilesAt(view.context, parts.join('/'), { highlight: name });
-  window.openFile(place.path, name, line, null, { projectHash: view.hash });
+  // Home and filesystem-root views only browse; edits stay inside the project.
+  window.openFile(place.path, name, line, null, { projectHash: view.hash, ...(view.context ? { readOnly: true } : {}) });
 }
 
 // Shared with chat path links: opens a folder, or a file over its folder with the row marked.

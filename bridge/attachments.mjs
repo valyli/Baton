@@ -22,7 +22,7 @@ export async function downloadAttachment(key, config, options = {}) {
   });
   if (!metadata.ok) throw new Error('Attachment is unavailable. Upload it again.');
   const file = await metadata.json();
-  if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_BYTES) {
+  if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > (options.maxBytes || MAX_BYTES)) {
     throw new Error('Invalid attachment size');
   }
   const directory = path.join(options.home || os.homedir(), '.baton-bridge', 'attachments');

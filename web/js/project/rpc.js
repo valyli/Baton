@@ -14,6 +14,7 @@ export function requestProjectFiles(operation, fields, options) {
     projectHash: fields.projectHash,
     path: fields.path || '',
     ...(fields.cursor ? { cursor: fields.cursor } : {}),
+    ...(fields.change || {}),
     device: fields.device ?? state.appState.device ?? '',
   }, {
     timeout: options.timeout,

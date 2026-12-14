@@ -5,6 +5,7 @@ import path from 'path';
 import { finished } from 'stream/promises';
 import { WS_FRAME_LIMIT } from '../config.mjs';
 import { contentHash, forgetContentHash } from '../content-hash.mjs';
+import { downloadAttachment } from '../attachments.mjs';
 import { post } from '../http.mjs';
 import { projectHashToPath } from '../session.mjs';
 import { resolveProjectPath } from '../project-path.mjs';
@@ -16,6 +17,8 @@ const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const VIDEO_MAX_BYTES = 5 * 1024 * 1024 * 1024;
 const INLINE_FRAME_LIMIT = Math.min(28_000, WS_FRAME_LIMIT - 3_000);
 const TEXT_WS_MAX_BYTES = 300 * 1024;
+// Room for an edited file to grow past the preview limit.
+const WRITE_MAX_BYTES = 2 * 1024 * 1024;
 const DIRECTORY_PAGE_LIMIT = 200;
 const IMAGE_EXTENSIONS = new Set([
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico', '.avif',
@@ -374,6 +377,7 @@ async function readProjectFile(message, context) {
   }
 
   const contentVersion = crypto.createHash('sha256').update(buffer).digest('hex');
+  const editable = !truncated && stat.isFile() && !!editableRoot(projectRoot, absPath);
   const key = crypto.createHash('sha256')
     .update(`${absPath}\0${contentVersion}`)
     .digest('hex').slice(0, 16) + extension;
@@ -385,6 +389,7 @@ async function readProjectFile(message, context) {
     truncated,
     image: false,
     contentVersion,
+    editable,
   };
   if (!message.legacy && stat.size <= TEXT_WS_MAX_BYTES) {
     sendTextFrames(metadata, buffer.toString('utf8'), send);
@@ -410,6 +415,115 @@ async function readProjectFile(message, context) {
     }
   }
   send(metadata);
+}
+
+// Edits stay inside a real project folder; the filesystem root is only ever browsed.
+function editableRoot(projectRoot, absPath) {
+  let root;
+  let target;
+  try {
+    root = fs.realpathSync(projectRoot);
+    target = fs.realpathSync(absPath);
+  } catch { return ''; }
+  if (path.parse(root).root === root) return '';
+  return inside(root, target) ? root : '';
+}
+
+function resolveEditablePath(projectRoot, requestedPath) {
+  const absPath = fs.realpathSync(resolveReadablePath(projectRoot, requestedPath));
+  if (!editableRoot(projectRoot, absPath)) throw new Error('Only files inside the project can be edited');
+  return absPath;
+}
+
+function isTextBuffer(buffer) {
+  return !buffer.subarray(0, 8192).includes(0);
+}
+
+async function editedContent(message, { config, fetchFn, home }) {
+  if (typeof message.content === 'string') {
+    const buffer = Buffer.from(message.content, 'utf8');
+    if (buffer.length > WRITE_MAX_BYTES) throw new Error('File is too large to save (2 MB limit)');
+    return buffer;
+  }
+  if (typeof message.uploadKey !== 'string' || !message.uploadKey) throw new Error('content is required');
+  if (!config?.server || !config?.apiKey) throw new Error('Bridge is not configured for uploads');
+  const localPath = await downloadAttachment(message.uploadKey, config, {
+    fetchFn, home, maxBytes: WRITE_MAX_BYTES,
+  });
+  try {
+    return await fs.promises.readFile(localPath);
+  } finally {
+    await fs.promises.rm(localPath, { force: true });
+  }
+}
+
+// Saves an edit only over the version the editor loaded, through a same-folder temp file so a
+// failed write never leaves the file half written.
+async function writeProjectFile(message, context) {
+  const { send, projectRoot } = context;
+  const absPath = resolveEditablePath(projectRoot, message.path);
+  const stat = await fs.promises.stat(absPath);
+  if (!stat.isFile()) throw new Error('not a regular file');
+  if (stat.size > FILE_MAX_BYTES) throw new Error('File is too large to edit');
+  const current = await fs.promises.readFile(absPath);
+  if (!isTextBuffer(current)) throw new Error('binary file');
+  const currentVersion = crypto.createHash('sha256').update(current).digest('hex');
+  if (message.force !== true && message.baseVersion !== currentVersion) {
+    send(responseBase(message, {
+      ok: false, conflict: true, contentVersion: currentVersion, path: absPath,
+      error: 'The file changed on the device since you opened it',
+    }));
+    return;
+  }
+  const content = await editedContent(message, context);
+  if (!isTextBuffer(content)) throw new Error('binary content cannot be saved');
+  const temporary = path.join(path.dirname(absPath), `.${path.basename(absPath)}.baton-${crypto.randomUUID()}.tmp`);
+  try {
+    await fs.promises.writeFile(temporary, content, { flag: 'wx', mode: stat.mode & 0o7777 });
+    await fs.promises.chmod(temporary, stat.mode & 0o7777);
+    await fs.promises.rename(temporary, absPath);
+  } finally {
+    await fs.promises.rm(temporary, { force: true });
+  }
+  send(responseBase(message, {
+    ok: true,
+    path: absPath,
+    size: content.length,
+    contentVersion: crypto.createHash('sha256').update(content).digest('hex'),
+  }));
+}
+
+function validEntryName(name) {
+  return typeof name === 'string'
+    && name.trim() === name
+    && name !== ''
+    && name !== '.'
+    && name !== '..'
+    && Buffer.byteLength(name) <= 255
+    && !/[\\/\0]/.test(name);
+}
+
+// New entries never replace anything: an existing name is an error.
+async function createProjectEntry(message, { send, projectRoot }) {
+  if (!validEntryName(message.name)) throw new Error('Invalid name');
+  if (message.kind !== 'file' && message.kind !== 'directory') throw new Error('Invalid kind');
+  const directory = resolveDirectory(projectRoot, normalizedRelativePath(message.path));
+  const root = editableRoot(projectRoot, directory);
+  if (!root) throw new Error('New files can only be created inside the project');
+  const target = path.join(directory, message.name);
+  try {
+    if (message.kind === 'directory') await fs.promises.mkdir(target);
+    else await fs.promises.writeFile(target, '', { flag: 'wx' });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new Error('A file or folder with this name already exists');
+    throw error;
+  }
+  send(responseBase(message, {
+    ok: true,
+    kind: message.kind,
+    name: message.name,
+    path: path.relative(root, target).split(path.sep).join('/'),
+  }));
 }
 
 function errorResponse(message, error) {
@@ -469,6 +583,14 @@ export async function handleProjectFilesMessage(message, options = {}) {
         send,
         projectRoot,
       });
+      return;
+    }
+    if (operation === 'write') {
+      await writeProjectFile(message, { ...options, send, projectRoot });
+      return;
+    }
+    if (operation === 'create') {
+      await createProjectEntry(message, { send, projectRoot });
       return;
     }
     throw new Error('unsupported operation');

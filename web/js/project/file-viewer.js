@@ -15,6 +15,9 @@ import { CACHED_PREVIEW_TYPES, cacheAttachment, cachedAttachment } from '../comp
 import { toolDetailsSource } from '../tool-details.js';
 import { resolveEditLocation } from './edit-location.js';
 import { imageMimeType } from '../components/image-type.js';
+import { confirmDialog } from '../components/confirm-dialog.js';
+import { setButtonLoading } from '../components/loading.js';
+import { editorText, fileText, lineEnding, saveProjectFile } from './file-editor.js';
 
 var FILE_REQ_TIMEOUT = 20000;
 
@@ -34,6 +37,8 @@ var _themedSvgDocuments = new Map();
 var _documentImages = new Map(); // path → URL promise for the open file; survives Source/Preview toggles
 var _clearPdfRanges = null;
 var _clearHtmlPreview = null;
+// The open edit: { textarea, ending, original, saving }.
+var _editor = null;
 
 function clearAttachmentPreviewCache(key) {
   if (!key) return;
@@ -126,7 +131,7 @@ function stopDownloadOnClose(target) {
 var _previewToken = 0;
 var _fileRequestToken = 0;
 var _edgeBack = registerEdgeBackLayer({
-  navigateBack: closeFileViewer,
+  navigateBack: function () { requestCloseFileViewer(); },
   foregroundSelectors: ['#fileOverlay'],
   guardZIndex: 1001,
 });
@@ -178,13 +183,142 @@ function updateTabs() {
   if (!t) return;
   var hasDiff = !!_view?.options.loadDiff;
   var previewable = isPreviewable(_current?.path || _view?.path);
-  t.style.display = !_view?.options.diffOnly && (hasDiff || (_current && previewable)) ? '' : 'none';
+  t.style.display = !_editor && !_view?.options.diffOnly && (hasDiff || (_current && previewable)) ? '' : 'none';
   t.querySelectorAll('.file-tab').forEach(function (button) {
     var mode = button.dataset.mode;
     button.style.display = (mode === 'diff' && !hasDiff) || (mode === 'preview' && !previewable) ? 'none' : '';
     button.disabled = mode !== 'diff' && _view?.options.canRead === false;
   });
   setActiveTab(_view?.mode || 'source');
+  updateEditButtons();
+}
+
+function canEdit() {
+  return !!_current?.editable && !_current.truncated && !!_view && _view.options.readOnly !== true
+    && _view.options.canRead !== false && !_view.path.startsWith('baton-file:');
+}
+
+function editorDirty() {
+  return !!_editor && _editor.textarea.value !== _editor.original;
+}
+
+function updateEditButtons() {
+  var edit = document.getElementById('file-edit-btn');
+  var save = document.getElementById('file-save-btn');
+  var cancel = document.getElementById('file-cancel-btn');
+  var download = document.getElementById('file-download-btn');
+  if (edit) edit.hidden = !!_editor || !canEdit() || _view?.mode === 'diff';
+  if (save) save.hidden = !_editor;
+  if (cancel) cancel.hidden = !_editor;
+  if (download) download.hidden = !!_editor;
+  if (save && _editor && !_editor.saving) save.disabled = !editorDirty();
+}
+
+function startEditing() {
+  if (_editor || !canEdit()) return;
+  var body = document.getElementById('fileOverlayBody');
+  if (!body) return;
+  _fileRequestToken++;
+  _previewToken++;
+  clearFileBody();
+  var textarea = document.createElement('textarea');
+  textarea.className = 'file-editor';
+  textarea.spellcheck = false;
+  textarea.setAttribute('autocapitalize', 'off');
+  textarea.setAttribute('autocomplete', 'off');
+  textarea.setAttribute('autocorrect', 'off');
+  textarea.setAttribute('aria-label', 'Edit ' + (_view.name || 'file'));
+  textarea.value = editorText(_current.text);
+  _editor = { textarea: textarea, ending: lineEnding(_current.text), original: textarea.value, saving: false };
+  textarea.addEventListener('input', updateEditButtons);
+  textarea.addEventListener('keydown', function (event) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      saveEditing();
+    }
+  });
+  body.scrollTop = 0;
+  body.appendChild(textarea);
+  updateTabs();
+  textarea.focus({ preventScroll: true });
+  textarea.setSelectionRange(0, 0);
+}
+
+function stopEditing() {
+  _editor = null;
+  updateTabs();
+  if (_view) setFileViewMode(_view.mode || 'source');
+}
+
+// Resolves true when there is nothing unsaved left, or the person chose to discard it.
+async function confirmDiscard() {
+  if (!editorDirty()) return true;
+  return confirmDialog('Discard your changes?', [[false, 'Keep editing'], [true, 'Discard', true]], false,
+    'Your edits to this file have not been saved.');
+}
+
+async function cancelEditing() {
+  if (!_editor || _editor.saving) return;
+  var editor = _editor;
+  if (!(await confirmDiscard()) || _editor !== editor) return;
+  stopEditing();
+}
+
+async function saveEditing(force) {
+  var editor = _editor;
+  if (!editor || editor.saving || (!force && !editorDirty())) return;
+  var current = _current;
+  var save = document.getElementById('file-save-btn');
+  editor.saving = true;
+  editor.textarea.readOnly = true;
+  setButtonLoading(save, 'Saving');
+  var text = fileText(editor.textarea.value, editor.ending);
+  var outcome = null;
+  try {
+    var result = await saveProjectFile({ ...fileContext(), path: current.path }, text, {
+      baseVersion: current.contentVersion, force: !!force,
+    });
+    outcome = { saved: result };
+  } catch (error) {
+    outcome = { error: error };
+  } finally {
+    editor.saving = false;
+    editor.textarea.readOnly = false;
+    setButtonLoading(save);
+  }
+  if (_editor !== editor) return;
+  if (outcome.saved) {
+    _current = { ...current, text: text, contentVersion: outcome.saved.contentVersion, snippet: '', line: '' };
+    showToast('Saved');
+    stopEditing();
+    return;
+  }
+  if (outcome.error.response?.conflict) {
+    var choice = await confirmDialog('This file changed on the device', [
+      ['keep', 'Keep editing'], ['reload', 'Reload'], ['overwrite', 'Overwrite', true],
+    ], 'keep', 'Reload shows the latest version and drops your edits. Overwrite saves your version over it.');
+    if (_editor !== editor) return;
+    if (choice === 'overwrite') return saveEditing(true);
+    if (choice === 'reload') {
+      _current = null;
+      stopEditing();
+    } else {
+      updateEditButtons();
+    }
+    return;
+  }
+  updateEditButtons();
+  showToast('Could not save: ' + (outcome.error.message || 'unknown error'));
+}
+
+// The viewer's own back, Escape and edge swipe; programmatic closes skip the question.
+export async function requestCloseFileViewer() {
+  if (_editor?.saving) return false;
+  if (_editor) {
+    var editor = _editor;
+    if (!(await confirmDiscard()) || _editor !== editor) return false;
+  }
+  return closeFileViewer();
 }
 
 function setActiveTab(mode) {
@@ -222,7 +356,7 @@ function showPreview(html, path, token) {
     var view = loaded[0].createNativePreview({
       root: overlay(),
       area: document.getElementById('fileOverlayBody'),
-      onState: function (data) { if (data.closeRequested) closeFileViewer(); },
+      onState: function (data) { if (data.closeRequested) requestCloseFileViewer(); },
       onError: fallback,
     });
     _clearHtmlPreview = view.destroy;
@@ -258,6 +392,7 @@ function showFramePreview(html) {
 
 function setFileViewMode(mode) {
   if (!_view || !['diff', 'source', 'preview'].includes(mode)) return;
+  if (_editor) return;
   if (mode === 'diff' ? !_view.options.loadDiff : _view.options.canRead === false) return;
   if (mode === 'preview' && !isPreviewable(_current?.path || _view.path)) return;
   if (_view.mode !== mode) _view.options.onModeChange?.(mode);
@@ -270,6 +405,7 @@ function setFileViewMode(mode) {
     body.scrollTop = 0;
   }
   setActiveTab(mode);
+  updateEditButtons();
   if (mode === 'diff') return showDiff(_view.options.loadDiff, token);
   if (!_current) {
     const attachment = _view.path.startsWith('baton-file:');
@@ -646,6 +782,7 @@ export function closeFileViewer(options) {
   if (o) o.style.display = 'none';
   _current = null;
   _view = null;
+  _editor = null;
   stopDownloadOnClose(_downloadTarget);
   _downloadTarget = null;
   _fileRequestToken++;
@@ -859,9 +996,14 @@ function snippetForTool(toolId) {
   return '';
 }
 
-function render(absPath, text, truncated, lineHint, snippet, contentVersion) {
-  _current = { path: absPath, text: text, truncated: truncated, line: lineHint, snippet: snippet, contentVersion };
+function render(absPath, text, truncated, lineHint, snippet, contentVersion, editable) {
+  _current = { path: absPath, text: text, truncated: truncated, line: lineHint, snippet: snippet, contentVersion, editable: !!editable };
   updateTabs();
+  if (_view.options.edit && canEdit()) {
+    _view.options.edit = false;
+    startEditing();
+    return;
+  }
   setFileViewMode(_view.mode);
 }
 
@@ -943,26 +1085,39 @@ function handleFileResponse(msg, line, snippet, token) {
     });
   contentPromise.then(function (text) {
     if (token !== _fileRequestToken) return;
-    render(msg.path, text, msg.truncated, line, snippet, msg.contentVersion);
+    render(msg.path, text, msg.truncated, line, snippet, msg.contentVersion, msg.editable);
   }).catch(function () {
     if (token === _fileRequestToken) setBody('<div class="file-error">Failed to download file.</div>');
   });
 }
 
 var backSlot = document.getElementById('fileBackButton');
-if (backSlot) mountBackButton(backSlot, function () { closeFileViewer(); });
+if (backSlot) mountBackButton(backSlot, function () { requestCloseFileViewer(); });
 
 document.addEventListener('keydown', function (e) {
   var o = overlay();
   if (!o || o.style.display !== 'flex' || e.key !== 'Escape') return;
-  closeFileViewer();
+  // A dialog over the viewer (discard, conflict) handles its own Escape.
+  if (document.querySelector('.modal-overlay.viewport-centered-modal')) return;
+  if (_editor) cancelEditing();
+  else closeFileViewer();
   e.preventDefault();
   e.stopImmediatePropagation();
 }, true);
 
+window.addEventListener('beforeunload', function (event) {
+  if (!editorDirty()) return;
+  event.preventDefault();
+  event.returnValue = '';
+});
+
 Object.assign(window, {
   openFile: openFile,
   closeFileViewer: closeFileViewer,
+  requestCloseFileViewer: requestCloseFileViewer,
+  editViewedFile: startEditing,
+  saveViewedFile: function () { saveEditing(); },
+  cancelViewedFileEdit: cancelEditing,
   clearAttachmentPreviewCache,
   setFileViewMode: setFileViewMode,
   downloadViewedFile,

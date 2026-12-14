@@ -1,9 +1,50 @@
+import re
 import uuid
 
 
-ALLOWED_OPERATIONS = {"list", "read", "download", "browse", "locate"}
+ALLOWED_OPERATIONS = {"list", "read", "download", "browse", "locate", "write", "create"}
 # These resolve a path typed by the user, so they target a device and need no project.
 DEVICE_OPERATIONS = {"browse", "locate"}
+# Changes land on exactly one device, never on every Bridge that has the same project.
+WRITE_OPERATIONS = {"write", "create"}
+_UPLOAD_KEY = re.compile(r"[0-9a-f]{32}(?:\.[a-z0-9]{1,16})?")
+_VERSION = re.compile(r"[0-9a-f]{64}")
+
+
+def _valid_change(body):
+    if not isinstance(body.get("device"), str) or not body["device"]:
+        return False
+    if not isinstance(body.get("path", ""), str) or "\0" in body.get("path", ""):
+        return False
+    if body["operation"] == "create":
+        name = body.get("name")
+        return body.get("kind") in ("file", "directory") \
+            and isinstance(name, str) and 0 < len(name) <= 255
+    if not body.get("path"):
+        return False
+    content = body.get("content")
+    upload_key = body.get("uploadKey")
+    if (content is None) == (upload_key is None):
+        return False
+    if content is not None and not isinstance(content, str):
+        return False
+    if upload_key is not None and not (isinstance(upload_key, str) and _UPLOAD_KEY.fullmatch(upload_key)):
+        return False
+    base_version = body.get("baseVersion", "")
+    if not isinstance(base_version, str) or (base_version and not _VERSION.fullmatch(base_version)):
+        return False
+    return isinstance(body.get("force", False), bool)
+
+
+def _change_fields(body):
+    if body["operation"] == "create":
+        return {"name": body["name"], "kind": body["kind"]}
+    fields = {"baseVersion": body.get("baseVersion", ""), "force": body.get("force", False)}
+    if "content" in body:
+        fields["content"] = body["content"]
+    else:
+        fields["uploadKey"] = body["uploadKey"]
+    return fields
 
 
 def _valid_request(body):
@@ -17,6 +58,8 @@ def _valid_request(body):
         if not isinstance(body.get("projectHash", ""), str):
             return False
     elif not body.get("projectHash"):
+        return False
+    if body.get("operation") in WRITE_OPERATIONS and not _valid_change(body):
         return False
     if not body.get("requestId"):
         return False
@@ -53,6 +96,8 @@ def handle_project_files(
             payload["projectHash"] = body["projectHash"]
         if body.get("cursor"):
             payload["cursor"] = body["cursor"]
+        if body["operation"] in WRITE_OPERATIONS:
+            payload.update(_change_fields(body))
         delivered = 0
         for item in query_connections(account_id, "bridge"):
             if device and item.get("deviceName", "") != device:

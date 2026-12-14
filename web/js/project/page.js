@@ -1,5 +1,5 @@
 import { createBreadcrumb } from '../components/breadcrumb.js';
-import { GIT_BRANCH_ICON_SVG, GOTO_PATH_ICON_SVG } from '../components/icons.js';
+import { GIT_BRANCH_ICON_SVG, GOTO_PATH_ICON_SVG, PLUS_ICON_SVG } from '../components/icons.js';
 
 var page = null;
 var content = null;
@@ -9,6 +9,7 @@ var onBack = null;
 var onNavigate = null;
 var onGit = null;
 var onGoto = null;
+var onCreate = null;
 var returnFocus = null;
 
 function ensurePage() {
@@ -47,6 +48,7 @@ export function openProjectFilesPage(options) {
   onNavigate = options.onNavigate;
   onGit = options.onGit;
   onGoto = options.onGoto;
+  onCreate = options.onCreate || null;
   page.hidden = false;
   if (window.attachScrollIndicator) window.attachScrollIndicator(content);
 }
@@ -60,6 +62,7 @@ export function closeProjectFilesPage() {
   onNavigate = null;
   onGit = null;
   onGoto = null;
+  onCreate = null;
   if (returnFocus && returnFocus.isConnected) {
     returnFocus.focus({ preventScroll: true });
   }
@@ -69,6 +72,16 @@ export function closeProjectFilesPage() {
 export function renderProjectFilesBreadcrumb(items) {
   ensurePage();
   breadcrumbComponent.render(items);
+  if (onCreate) {
+    var createButton = document.createElement('button');
+    createButton.type = 'button';
+    createButton.className = 'workspace-switch project-files-create';
+    createButton.setAttribute('aria-label', 'New file or folder');
+    createButton.title = 'New file or folder';
+    createButton.innerHTML = PLUS_ICON_SVG;
+    createButton.addEventListener('click', onCreate);
+    breadcrumb.appendChild(createButton);
+  }
   if (onGoto) {
     var gotoButton = document.createElement('button');
     gotoButton.type = 'button';

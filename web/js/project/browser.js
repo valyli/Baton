@@ -8,6 +8,8 @@ import { registerEdgeBackLayer } from '../edge-back.js';
 import { fileIconHtml } from '../components/file-icon.js';
 import { FOLDER_ICON_SVG } from '../components/icons.js';
 import { requestProjectFiles } from './rpc.js';
+import { createProjectEntry } from './file-editor.js';
+import { openNewEntryDialog } from './new-entry.js';
 import {
   joinProjectPath,
   normalizeProjectPath,
@@ -202,7 +204,7 @@ function renderEntries(entries) {
         openProjectFilesPath(nextPath);
       } else if (window.openFile) {
         window.openFile(nextPath, row.dataset.name || nextPath, '', null,
-          homeContext ? { projectHash: homeContext.hash } : undefined);
+          homeContext ? { projectHash: homeContext.hash, readOnly: true } : undefined);
       }
     });
   });
@@ -326,6 +328,8 @@ export async function openProjectFilesPath(path, options) {
     onBack: closeProjectFiles,
     onNavigate: openProjectFilesPath,
     onGoto: function () { window.openGotoDialog?.(); },
+    // Home and filesystem-root views only browse.
+    onCreate: homeContext ? null : openCreateDialog,
     onGit: homeContext ? null : function () {
       var returning = returnToGit;
       returnToGit = false;
@@ -408,6 +412,25 @@ export async function openProjectFilesPath(path, options) {
       setProjectFilesLoading(false);
     }
   }
+}
+
+function openCreateDialog() {
+  var project = filesProject();
+  if (!project || homeContext) return;
+  var directory = currentPath;
+  openNewEntryDialog({
+    folderLabel: directory ? project.name + '/' + directory : project.name,
+    create: async function (kind, name) {
+      var result = await createProjectEntry({
+        projectHash: project.hash, device: state.appState.device || '', path: directory,
+      }, kind, name);
+      directoryCache.delete(directoryCacheKey(project.hash, directory));
+      if (!state.projectFilesOpen || filesProject()?.hash !== project.hash) return;
+      if (currentPath === directory) openProjectFilesPath(directory, { highlight: name });
+      if (kind === 'directory') return;
+      window.openFile?.(result.path || joinProjectPath(directory, name), name, '', null, { edit: true });
+    },
+  });
 }
 
 export async function refreshProjectFiles() {
