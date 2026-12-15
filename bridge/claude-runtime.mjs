@@ -3,7 +3,7 @@ import path from 'path';
 import { CLAUDE_PROJECTS } from './config.mjs';
 import {
   extractClaudeMessages,
-  countJsonlLines,
+  countClaudeJsonlLines,
 } from './extract.mjs';
 import {
   findSessionFile,
@@ -255,11 +255,16 @@ export const claudeRuntime = defineRuntimeAdapter({
   findSessionFile: findClaudeSessionFile,
 
   shouldSkipInitial(session, context) {
-    return !session._provisional && context.watermarks.has(context.storageSessionId);
+    if (session._provisional) return false;
+    // Lines past the watermark (written while the Bridge was down, or left behind a line
+    // the watcher used to stop at) catch up from the watermark instead of waiting for the
+    // next write, which a finished Session never gets.
+    const watermark = context.watermarks.get(context.storageSessionId);
+    return watermark !== undefined && watermark >= (session._lineCount ?? watermark);
   },
 
   baselineToEnd(session, context) {
-    const lineCount = session._lineCount ?? countJsonlLines(session._filePath);
+    const lineCount = session._lineCount ?? countClaudeJsonlLines(session._filePath);
     context.watermarks.set(context.storageSessionId, lineCount);
   },
 

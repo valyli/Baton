@@ -29,7 +29,7 @@ import {
   rememberDetachedJobs,
   withDetachedJobs,
 } from './detached-jobs.mjs';
-import { exposeToResumePicker } from './jsonl.mjs';
+import { exposeToResumePicker, logCorruptLine, parseJsonlLine } from './jsonl.mjs';
 import { batonSessions, localIdleSec } from './presence.mjs';
 import {
   headlessRoute,
@@ -282,7 +282,8 @@ async function readAndSend(config, filename, sessionId, enqueue) {
   // sessions on every event, including same-line-count transcript rewrites.
   exposeKnownClaudeSession(filePath, sessionId);
   const lines = fs.readFileSync(filePath, 'utf-8').split('\n');
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const endsWithNewline = lines.length > 0 && lines[lines.length - 1] === '';
+  if (endsWithNewline) lines.pop();
 
   const lastLine = recentSessions.has(sessionId) ? (synced.get(sessionId) ?? 0) : 0;
   const parentUpdate = _subagentParents.get(sessionId) || 0;
@@ -314,9 +315,12 @@ async function readAndSend(config, filename, sessionId, enqueue) {
 
   for (let i = lastLine; i < lines.length; i++) {
     if (!lines[i].trim()) { lastParsedLine = i + 1; continue; }
-    let raw;
-    try { raw = JSON.parse(lines[i]); } catch { break; }
+    const parsed = parseJsonlLine(lines[i], endsWithNewline || i < lines.length - 1);
+    if (parsed.incomplete) break;
     lastParsedLine = i + 1;
+    if (parsed.corrupt) logCorruptLine(sessionId, i, parsed.record);
+    let raw = parsed.record;
+    if (!raw) continue;
     enqueueEndedSubagent(raw, sessionId, path.join(path.dirname(filename), sessionId, 'subagents'), enqueue);
 
     // Track status from every parsed entry (statusFromEntry returns null for non-status types).
@@ -453,7 +457,8 @@ export async function recheckDetachedJobs(enqueue, jobs = detachedJobsSnapshot()
 
 async function readAndSendSubagent(config, filename, filePath, sessionId, enqueue) {
   const lines = fs.readFileSync(filePath, 'utf-8').split('\n');
-  if (lines.at(-1) === '') lines.pop();
+  const endsWithNewline = lines.at(-1) === '';
+  if (endsWithNewline) lines.pop();
   const lastLine = synced.get(sessionId) ?? 0;
   const meta = readClaudeSubagentMeta(filePath);
   if (!lines.length || (lines.length <= lastLine && (lastKnownStatus.get(sessionId) === 'completed'
@@ -466,9 +471,12 @@ async function readAndSendSubagent(config, filename, filePath, sessionId, enqueu
       lastParsedLine = i + 1;
       continue;
     }
-    let raw;
-    try { raw = JSON.parse(lines[i]); } catch { break; }
+    const parsed = parseJsonlLine(lines[i], endsWithNewline || i < lines.length - 1);
+    if (parsed.incomplete) break;
     lastParsedLine = i + 1;
+    if (parsed.corrupt) logCorruptLine(sessionId, i, parsed.record);
+    let raw = parsed.record;
+    if (!raw) continue;
     if (rootId) enqueueEndedSubagent(raw, rootId, path.dirname(filename), enqueue);
     const status = statusFromEntry(raw);
     if (status) lastStatus = status;
