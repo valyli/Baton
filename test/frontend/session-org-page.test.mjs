@@ -177,6 +177,9 @@ test('the session page shows its group and can move, ungroup, create a group and
       assert.equal(flagButton().classList.contains('has-flag'), true);
       assert.equal(flagButton().textContent, 'Follow up');
       assert.equal(flagButton().title, 'Follow up: Check the failing test');
+      const mark = document.querySelector('.breadcrumb-nav .breadcrumb-flag');
+      assert.equal(mark.nextElementSibling.classList.contains('breadcrumb-title'), true);
+      assert.equal(mark.title, 'Check the failing test');
       await window.openCurrentSessionFlag();
       assert.equal(flagEditor().querySelector('.modal-title').textContent, 'Follow up');
       assert.equal(flagEditor().querySelector('.org-flag-form input').value, 'Check the failing test');
@@ -184,6 +187,7 @@ test('the session page shows its group and can move, ungroup, create a group and
       await waitFor(function () { return !flagEditor(); });
       assert.deepEqual(posts.at(-1), { device: 'D', project: 'P', op: 'unflag', sessionIds: ['a'] });
       assert.equal(flagButton().classList.contains('has-flag'), false);
+      assert.equal(document.querySelector('.breadcrumb-flag'), null);
       await saveFlag('Reply to review');
       assert.equal(flagButton().title, 'Follow up: Reply to review');
     });

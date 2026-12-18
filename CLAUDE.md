@@ -183,7 +183,8 @@ Done:
   Session's id (`applyNewSessionGroup`); a new group name is created only then. Not remembered.
 - Follow up flag: the session title row has Flag (before Group) with an optional one-line note
   (≤200 chars; op `flag` with `note`, `unflag`; ≤100 flagged per project). Marks `f` (first flag time, kept on edits) and `n`.
-  Flagged rows show a purple flag (`--flag`) and the note in the list; flagged Sessions never
+  Flagged rows show a purple flag (`--flag`) and the note in the list, and the breadcrumb title gets the same
+  flag (still visible when a long title hides the buttons); narrow screens keep the "Follow up" label. Flagged Sessions never
   auto-archive (an explicit archive keeps the flag). Home's "Follow up (N)" section, between
   Active Sessions and Recent Projects, lists up to 50 across projects and devices (newest flag
   first, `flaggedSessions` on active-sessions, one BatchGetItem); ✓ removes the flag, and a refresh already

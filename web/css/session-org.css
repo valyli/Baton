@@ -157,6 +157,7 @@ html.native-mobile .session-step-button { width: 30px; height: 28px; }
   color: var(--flag); position: relative; top: -1px;
 }
 .session-flag svg { width: 13px; height: 13px; }
+.breadcrumb-flag { margin: 0 4px 0 2px; vertical-align: middle; top: 0; }
 .session-flag-note {
   margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 12px; line-height: 1.4; color: var(--flag);

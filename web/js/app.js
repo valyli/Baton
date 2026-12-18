@@ -191,7 +191,8 @@ function currentSessionFlag() {
   return app.project ? sessionFlag(peekSessionOrg(app.device, app.project.hash), app.session) : null;
 }
 
-// Group shows the Session's group name; narrow screens drop the "Flag" / "Group" / "Archive" labels.
+// Group shows the Session's group name; narrow screens drop the "Flag" / "Group" / "Archive" labels
+// but keep "Follow up" and a group name.
 function sessionOrgButtons() {
   var group = currentSessionGroup();
   var groupTitle = group ? 'Group: ' + group.name : 'Add to group';
@@ -592,7 +593,11 @@ function updateBreadcrumb() {
         state.appState.runtime,
       ) + '...'));
     var agentMark = state.appState.isAgent ? '<span class="badge agent">Agent</span>' : '';
-    titleHtml = '<span class="breadcrumb-sep">/</span><span class="breadcrumb-title">' + titleText + '</span>';
+    // The flag stays in sight when a long title hides the title-row buttons.
+    var flag = state.appState.session !== '__new__' && currentSessionFlag();
+    var flagMark = flag ? '<i class="session-flag breadcrumb-flag" role="img" aria-label="Follow up" title="'
+      + esc(flag.note || 'Flagged to follow up') + '">' + FLAG_ICON_SVG + '</i>' : '';
+    titleHtml = '<span class="breadcrumb-sep">/</span>' + flagMark + '<span class="breadcrumb-title">' + titleText + '</span>';
     if (state.appState.session !== '__new__') {
       titleMeta = '<div class="session-title-meta">' + sessionRuntimeControl() + agentMark
         + sessionRenameButton() + sessionOrgButtons() + '</div>';
