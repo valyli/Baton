@@ -275,3 +275,16 @@ def test_finished_sessions_active_since_last_seen_are_unread(home):
     assert rows["new"]["unread"] is True and "unread" not in rows["running"]
     # Without unreadSince (lookup failed) nothing is marked.
     assert not any(s.get("unread") for s in home(done=done)["recentSessions"])
+
+
+def test_flagged_sessions_come_with_the_home_page_and_get_unread_dots(home, monkeypatch):
+    import session_org
+    flagged = session("flagged", minutes=5)
+    seen_at = int((NOW - timedelta(minutes=10)).timestamp() * 1000)
+    marks = {("Mac", "project", "flagged"): {"f": seen_at, "n": "Come back", "r": seen_at}}
+    monkeypatch.setattr(session_org, "flagged_rows", lambda table, account, org_marks, projection, names: [
+        (flagged, org_marks[("Mac", "project", "flagged")])])
+    result = home(done=[session("other", minutes=1)], archived=marks, unread_since=1)
+    assert [(s["sessionId"], s["flagNote"], s["flaggedAt"], s.get("unread")) for s in result["flaggedSessions"]] == [
+        ("flagged", "Come back", seen_at, True)]
+    assert home(done=[session("other")])["flaggedSessions"] == []

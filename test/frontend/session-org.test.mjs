@@ -52,6 +52,18 @@ test('auto-archive skips grouped, active and recently unarchived Sessions', () =
   assert.equal(org.sessionPlacement({ ...o, autoArchiveDays: 0 }, session('old', 400), NOW).archived, false);
 });
 
+test('a flagged Session never auto-archives but can still be archived explicitly', () => {
+  const old = session('old', 40);
+  const flagged = orgOf({ marks: { old: { f: NOW - 30 * DAY, n: 'Come back' } } });
+  assert.equal(org.sessionPlacement(flagged, old, NOW).archived, false);
+  assert.deepEqual(org.sessionFlag(flagged, 'old'), { at: NOW - 30 * DAY, note: 'Come back' });
+  assert.equal(org.sessionFlag(flagged, 'other'), null);
+  assert.equal(org.sessionFlag(null, 'old'), null);
+  const both = orgOf({ marks: { old: { f: NOW - DAY, a: NOW - DAY } } });
+  assert.equal(org.sessionPlacement(both, old, NOW).explicit, true);
+  assert.deepEqual(org.sessionFlag(both, 'old'), { at: NOW - DAY, note: '' });
+});
+
 test('a mark naming a deleted group falls back to the main list', () => {
   const o = orgOf({ marks: { a: { g: 'gone' } } });
   assert.equal(org.sessionPlacement(o, session('a', 1), NOW).group, '');

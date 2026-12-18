@@ -16,6 +16,7 @@ import '../css/git-status.css';
 import '../css/workspace-header.css';
 import '../css/copy.css';
 import '../css/session-org.css';
+import '../css/last-prompt.css';
 import './voice-mode.js';
 import '../css/voice.css';
 import './globals.js';   // defines window.loadViewerLibs (does NOT download libs yet)
@@ -24,6 +25,7 @@ import './preview-prewarm.js';
 import './project/browser.js';
 import './project/goto.js';
 import './scroll-indicator.js';
+import './last-prompt.js';
 import { initMacosZoom } from './macos-zoom.js';
 import { initPageZoomShortcuts } from './page-zoom.js';
 import { initMacosTabs } from './macos-tabs.js';

@@ -383,6 +383,30 @@ def _org_marks(sessions_table, account_id):
         return marks, None
 
 
+def _flagged_home_sessions(sessions_table, account_id, org_marks, online_devices, to_session):
+    """Sessions flagged for follow-up, across projects; must not fail the home page."""
+    if not org_marks:
+        return []
+    try:
+        rows = session_org.flagged_rows(sessions_table, account_id, org_marks,
+                                        ACTIVE_HOME_PROJECTION, ACTIVE_HOME_ATTRIBUTE_NAMES)
+    except Exception as error:
+        print(f"[active-sessions] flagged sessions unavailable: {error}")
+        return []
+    result = []
+    for row, mark in rows:
+        entry = to_session(row, True)
+        if entry.get("status") in ("running", "needs_input") and not _active_session_visible(row, online_devices):
+            entry["status"] = "completed"
+            entry.pop("backgroundTasks", None)
+            entry.pop("agentDetail", None)
+        entry["flaggedAt"] = mark["f"]
+        if mark.get("n"):
+            entry["flagNote"] = mark["n"]
+        result.append(entry)
+    return result
+
+
 @read_router.get("/active-sessions")
 async def get_active_sessions(request: Request, allProjects: bool = False):
     """Return active sessions, 20 completed sessions, and recent project groups.
@@ -455,9 +479,14 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
     if unread_since:
         session_org.mark_unread(recent_sessions, org_marks, unread_since)
         session_org.mark_unread(completed_sessions, org_marks, unread_since)
+    flagged_sessions = await loop.run_in_executor(None, lambda: _flagged_home_sessions(
+        sessions_table, account_id, org_marks, online_devices, _to_session))
+    if unread_since:
+        session_org.mark_unread(flagged_sessions, org_marks, unread_since)
     projects = _recent_projects(sessions, completed_sessions)
     return {
         "sessions": sessions,
+        "flaggedSessions": flagged_sessions,
         "recentSessions": recent_sessions,
         "recentProjects": projects[:RECENT_PROJECT_EXPANDED_LIMIT if allProjects else RECENT_PROJECT_LIMIT],
         "hasMoreProjects": not allProjects and len(projects) > RECENT_PROJECT_LIMIT,

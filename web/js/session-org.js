@@ -114,7 +114,7 @@ function isActiveStatus(status) {
 }
 
 // Mirrors CC's VS Code plugin: an archive mark lapses once the Session is active again;
-// inactive, ungrouped, finished Sessions archive themselves after autoArchiveDays.
+// inactive, ungrouped, unflagged, finished Sessions archive themselves after autoArchiveDays.
 export function sessionPlacement(org, session, now) {
   const mark = (org && org.marks[session.sessionId]) || {};
   const groups = org ? org.groups : [];
@@ -125,13 +125,19 @@ export function sessionPlacement(org, session, now) {
   if (!isActiveStatus(session.status)) {
     if (mark.a && !(last > mark.a + REACTIVATE_GRACE_MS)) {
       archived = true;
-    } else if (!group && org && org.autoArchiveDays > 0
+    } else if (!group && !mark.f && org && org.autoArchiveDays > 0
         && now - Math.max(last, mark.u || 0) > org.autoArchiveDays * DAY_MS) {
       archived = true;
       auto = true;
     }
   }
   return { group, archived, auto, explicit: archived && !auto };
+}
+
+// Follow up flag: { at, note } or null. The flag stays until removed, archived or not.
+export function sessionFlag(org, sessionId) {
+  const mark = org && org.marks[sessionId];
+  return mark && mark.f ? { at: mark.f, note: mark.n || '' } : null;
 }
 
 function newestFirst(a, b) {

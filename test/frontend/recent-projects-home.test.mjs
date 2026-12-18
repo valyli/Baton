@@ -542,3 +542,99 @@ for (const outcome of ['success', 'failure']) {
     } finally { h.win.close(); }
   });
 }
+
+test('Follow up lists flagged sessions between active sessions and recent projects, and ✓ clears one', async () => {
+  const flagged = (sessionId, extra) => ({
+    sessionId, deviceName: project.deviceName, projectHash: project.projectHash, projectName: project.projectName,
+    preview: 'Fix <the> build', status: 'completed', lastActive: '2026-09-17T01:00:00.000Z', isAgent: false,
+    flaggedAt: 1, ...extra,
+  });
+  const data = { ...active, flaggedSessions: [flagged('claude-a', { flagNote: 'Check CI & reply' }), flagged('claude-b', { unread: true })] };
+  const h = harness({
+    cache: { active: data, devices },
+    fetchData: url => ({ ok: true, json: async () => url.includes('active-sessions') ? data : devices }),
+  });
+  try {
+    await waitFor(() => h.doc.querySelector('#follow-up-section'));
+    await h.win.__homeLoadPromise;
+    const section = h.doc.querySelector('#follow-up-section');
+    const count = () => h.doc.querySelector('#follow-up-section .follow-up-count').textContent;
+    assert.equal(h.doc.querySelector('#active-section').compareDocumentPosition(section) & 4, 4);
+    assert.equal(section.compareDocumentPosition(h.doc.querySelector('#recent-projects-section')) & 4, 4);
+    assert.equal(count(), '2');
+    const rows = () => [...h.doc.querySelectorAll('.follow-up-row')];
+    assert.deepEqual(rows().map(row => row.dataset.sid), ['claude-a', 'claude-b']);
+    assert.equal(rows()[0].querySelector('.follow-up-title').textContent, 'Fix <the> build');
+    assert.equal(rows()[0].querySelector('.follow-up-note').textContent, 'Check CI & reply');
+    assert.equal(rows()[1].querySelector('.follow-up-note'), null);
+    assert.equal(rows()[0].querySelector('.follow-up-where').textContent, 'repo <one> · Office Mac');
+    assert.ok(rows()[1].querySelector('.unread-dot'));
+    assert.equal(rows()[0].querySelector('.follow-up-open').getAttribute('href'),
+      '#/' + encodeURIComponent(project.deviceName) + '/' + encodeURIComponent(project.projectHash) + '/claude-a');
+
+    const opened = [];
+    h.win.loadProjects = () => {};
+    h.win.openActiveSession = el => opened.push(el.dataset.sid);
+    rows()[0].querySelector('.follow-up-open').click();
+    assert.deepEqual(opened, ['claude-a']);
+
+    const unflagged = [];
+    let fail = true;
+    h.win.unflagSession = async (...args) => {
+      unflagged.push(args);
+      if (fail) throw new Error('Network down');
+    };
+    rows()[0].querySelector('.follow-up-done').click();
+    await waitFor(() => !rows()[0].querySelector('.follow-up-done').disabled);
+    assert.deepEqual(unflagged.shift(), [project.deviceName, project.projectHash, 'claude-a']);
+    assert.equal(rows().length, 2, 'a failed write keeps the row');
+    assert.deepEqual(opened, ['claude-a'], '✓ does not open the session');
+
+    fail = false;
+    rows()[0].querySelector('.follow-up-done').click();
+    await waitFor(() => rows().length === 1);
+    assert.equal(count(), '1');
+    // A refresh that left before the write still lists it: it stays off the page and out of the cache.
+    await h.win.__loadHome(Promise.resolve(data), Promise.resolve(devices));
+    assert.deepEqual(rows().map(row => row.dataset.sid), ['claude-b']);
+    const cached = JSON.parse(h.win.localStorage.getItem('apeek_home_cache'));
+    assert.deepEqual(cached.active.flaggedSessions.map(s => s.sessionId), ['claude-b']);
+    // Flagged again (a new flag time): it is back.
+    const again = { ...data, flaggedSessions: [flagged('claude-a', { flaggedAt: 2 }), data.flaggedSessions[1]] };
+    await h.win.__loadHome(Promise.resolve(again), Promise.resolve(devices));
+    assert.deepEqual(rows().map(row => row.dataset.sid), ['claude-a', 'claude-b']);
+    rows()[0].querySelector('.follow-up-done').click();
+    await waitFor(() => rows().length === 1);
+    rows()[0].querySelector('.follow-up-done').click();
+    await waitFor(() => !h.doc.querySelector('#follow-up-section'));
+    assert.ok(h.doc.querySelector('#recent-projects-section'));
+  } finally { h.win.close(); }
+});
+
+test('Follow up folds and stays folded on refresh; no flags means no section', async () => {
+  const data = { ...active, flaggedSessions: [{
+    sessionId: 'claude-a', deviceName: 'Linux', projectHash: 'p', projectName: 'Other', preview: 'x',
+    status: 'running', lastActive: '2026-09-17T01:00:00.000Z',
+  }] };
+  const h = harness({ fetchData: url => ({ ok: true, json: async () => url.includes('active-sessions') ? data : devices }) });
+  try {
+    await waitFor(() => h.doc.querySelector('#follow-up-section'));
+    await h.win.__homeLoadPromise;
+    assert.equal(h.doc.querySelector('.follow-up-where').textContent, 'Other · Dev EC2');
+    assert.equal(h.doc.querySelector('.follow-up-row .badge.running').textContent, 'Running');
+    const toggle = h.doc.querySelector('[data-home-toggle="follow-up"]');
+    toggle.click();
+    assert.equal(h.doc.getElementById('follow-up-list').hidden, true);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    const fresh = { ...data, flaggedSessions: [{ ...data.flaggedSessions[0], flagNote: 'new note' }] };
+    await h.win.__loadHome(Promise.resolve(fresh), Promise.resolve(devices));
+    assert.equal(h.doc.querySelector('.follow-up-note').textContent, 'new note');
+    assert.equal(h.doc.getElementById('follow-up-list').hidden, true);
+    assert.equal(h.doc.querySelector('[data-home-toggle="follow-up"]').getAttribute('aria-expanded'), 'false');
+  } finally { h.win.close(); }
+  const empty = harness();
+  try {
+    await waitFor(() => empty.doc.querySelector('#recent-projects-section'));
+    assert.equal(empty.doc.querySelector('#follow-up-section'), null);
+  } finally { empty.win.close(); }
+});

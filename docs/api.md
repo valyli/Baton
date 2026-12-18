@@ -341,6 +341,11 @@ each with up to 5 Sessions, computed from the same query results.
 from a freshly queried recent 100-Session window. It does not read additional history or
 query individual projects.
 
+`flaggedSessions` lists Sessions flagged to follow up (session-org op `flag`) across every
+project and device, newest flag first, at most 50. Each row carries `flaggedAt` (ms) and
+`flagNote` (may be empty) and the same `unread` flag as other rows; a `running` row whose
+Bridge is offline is shown as `completed`.
+
 ```json
 {
   "sessions": [
@@ -355,6 +360,19 @@ query individual projects.
     }
   ],
   "recentSessions": [],
+  "flaggedSessions": [
+    {
+      "sessionId": "claude-1234",
+      "status": "completed",
+      "deviceName": "MacBook-Pro",
+      "projectHash": "-Users-user-project",
+      "projectName": "project",
+      "preview": "Fix the login flow",
+      "lastActive": "2026-08-09T07:00:00.000Z",
+      "flaggedAt": 1786258800000,
+      "flagNote": "Reply after CI"
+    }
+  ],
   "hasMoreProjects": false,
   "recentProjects": [
     {

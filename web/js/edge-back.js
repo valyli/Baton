@@ -350,7 +350,8 @@ export function attachEdgeBackGesture(navigateUp, preparePrevious, options) {
       '#breadcrumb',
       '#content',
       '#input-bar',
-      '#scroll-bottom-btn'
+      '#scroll-bottom-btn',
+      '#last-prompt-float'
     ];
     var candidates = selectors.map(function (selector) {
       return document.querySelector(selector);

@@ -70,6 +70,8 @@ test('the session page shows its group and can move, ungroup, create a group and
     if (body.op === 'ungroup') set({ g: undefined });
     if (body.op === 'create_group') { groups = [{ id: 'g3', name: body.name }, ...groups]; set({ g: 'g3' }); }
     if (body.op === 'archive') set({ a: now });
+    if (body.op === 'flag') set({ f: marks[body.sessionIds[0]]?.f || now, n: body.note || undefined });
+    if (body.op === 'unflag') set({ f: undefined, n: undefined });
     org = { ...org, groups, marks, rev: (org.rev || 0) + 1 };
     return org;
   }
@@ -92,6 +94,16 @@ test('the session page shows its group and can move, ungroup, create a group and
     const state = (await vite.ssrLoadModule('/js/state.js')).state;
     const groupButton = function () { return document.querySelector('.session-title-meta .session-group-button'); };
     const archiveButton = function () { return document.querySelector('.session-title-meta .session-archive-button'); };
+    const flagButton = function () { return document.querySelector('.session-title-meta .session-flag-button'); };
+    const flagEditor = function () { return document.getElementById('sessionFlagEditor'); };
+    const saveFlag = async function (note) {
+      await window.openCurrentSessionFlag();
+      const input = flagEditor().querySelector('.org-flag-form input');
+      input.value = note;
+      input.dispatchEvent(new window.Event('input'));
+      flagEditor().querySelector('.org-flag-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await waitFor(function () { return !flagEditor(); });
+    };
     const toast = function () { return document.querySelector('.toast')?.textContent; };
     const picker = function () { return document.getElementById('sessionGroupPicker'); };
     const pick = async function (selector) {
@@ -102,9 +114,10 @@ test('the session page shows its group and can move, ungroup, create a group and
     state.appState = { device: 'D', project: { hash: 'P', name: 'Project' }, session: null, sessionPreview: '' };
     window.loadMessages('a', 'Upgrade SDK');
 
-    await context.test('the group button follows the rename button and names the group', async () => {
+    await context.test('the group button follows the rename and flag buttons and names the group', async () => {
       await waitFor(function () { return groupButton()?.classList.contains('has-group'); });
-      assert.ok(groupButton().previousElementSibling.classList.contains('session-rename-button'));
+      assert.ok(flagButton().previousElementSibling.classList.contains('session-rename-button'));
+      assert.equal(groupButton().previousElementSibling, flagButton());
       assert.equal(groupButton().textContent, 'Release <1>');
       assert.equal(groupButton().title, 'Group: Release <1>');
       assert.equal(archiveButton().previousElementSibling, groupButton());
@@ -152,6 +165,39 @@ test('the session page shows its group and can move, ungroup, create a group and
       assert.equal(groupButton().textContent, 'Fresh');
     });
 
+    await context.test('Flag saves a one-line note, keeps the first flag time, and Remove clears it', async () => {
+      assert.equal(flagButton().textContent, 'Flag');
+      assert.equal(flagButton().getAttribute('aria-pressed'), 'false');
+      await window.openCurrentSessionFlag();
+      assert.equal(flagEditor().querySelector('.modal-title').textContent, 'Flag to follow up');
+      assert.equal(flagEditor().querySelector('.org-unflag'), null);
+      flagEditor().querySelector('.modal-actions .cancel').click();
+      await saveFlag('  Check the\t  failing   test ');
+      assert.deepEqual(posts.at(-1), { device: 'D', project: 'P', op: 'flag', sessionIds: ['a'], note: 'Check the failing test' });
+      assert.equal(flagButton().classList.contains('has-flag'), true);
+      assert.equal(flagButton().textContent, 'Follow up');
+      assert.equal(flagButton().title, 'Follow up: Check the failing test');
+      await window.openCurrentSessionFlag();
+      assert.equal(flagEditor().querySelector('.modal-title').textContent, 'Follow up');
+      assert.equal(flagEditor().querySelector('.org-flag-form input').value, 'Check the failing test');
+      flagEditor().querySelector('.org-unflag').click();
+      await waitFor(function () { return !flagEditor(); });
+      assert.deepEqual(posts.at(-1), { device: 'D', project: 'P', op: 'unflag', sessionIds: ['a'] });
+      assert.equal(flagButton().classList.contains('has-flag'), false);
+      await saveFlag('Reply to review');
+      assert.equal(flagButton().title, 'Follow up: Reply to review');
+    });
+
+    await context.test('a failed flag keeps the editor open with the reason', async () => {
+      await window.openCurrentSessionFlag();
+      failNext = new Error('Invalid note');
+      flagEditor().querySelector('.org-flag-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+      await waitFor(function () { return flagEditor().querySelector('.modal-error').textContent; });
+      assert.equal(flagEditor().querySelector('.modal-error').textContent, 'Invalid note');
+      flagEditor().querySelector('.modal-actions .cancel').click();
+      assert.equal(flagEditor(), null);
+    });
+
     await context.test('a running session is not archived', async () => {
       const count = posts.length;
       state.wsRunning = true;
@@ -180,6 +226,13 @@ test('the session page shows its group and can move, ungroup, create a group and
       await waitFor(function () { return content.querySelector('[data-section="archived"]'); });
       assert.equal(content.querySelector('[data-section="archived"] .org-count').textContent, '1');
       assert.equal(content.querySelector('.list > .item[data-id="a"]'), null);
+      // jsdom does not run inline handlers; call what the header's onclick calls.
+      window.toggleOrgSection(content.querySelector('[data-section="archived"]'));
+      await waitFor(function () { return content.querySelector('.item[data-id="a"]'); });
+      const row = content.querySelector('.item[data-id="a"]');
+      assert.ok(row.classList.contains('flagged'), 'archiving keeps the flag');
+      assert.equal(row.querySelector('.session-flag').title, 'Reply to review');
+      assert.equal(row.querySelector('.session-flag-note').textContent, 'Reply to review');
     });
   } finally {
     await vite.close();

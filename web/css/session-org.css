@@ -147,3 +147,49 @@ html.native-mobile .session-step-button { width: 30px; height: 28px; }
   .new-session-group-button:hover { color: var(--text-primary); border-color: var(--accent); }
 }
 .item-top > .unread-dot { margin-right: 0; }
+
+/* Follow up flag (session-org.js sessionFlag): title-row button, list icon and note, Home section. */
+.session-meta-button.has-flag { border-color: var(--flag); color: var(--flag); }
+.session-meta-button.has-flag .flag-cloth,
+.session-flag .flag-cloth { fill: currentColor; }
+.session-flag {
+  display: inline-flex; flex: 0 0 auto; align-items: center; margin-right: 6px;
+  color: var(--flag); position: relative; top: -1px;
+}
+.session-flag svg { width: 13px; height: 13px; }
+.session-flag-note {
+  margin: 2px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; line-height: 1.4; color: var(--flag);
+}
+.session-org-modal .org-flag-hint { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.session-org-modal .org-flag-form { display: flex; gap: 8px; }
+.session-org-modal .org-flag-form .modal-input { flex: 1; min-width: 0; }
+.session-org-modal .org-unflag { width: 100%; margin-top: 12px; }
+.follow-up-list { margin: 0 12px 8px; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-card); box-shadow: var(--shadow-card); }
+.follow-up-list[hidden] { display: none; }
+.follow-up-row { display: flex; align-items: stretch; box-shadow: inset 3px 0 0 var(--flag); }
+.follow-up-row + .follow-up-row { border-top: 1px solid var(--divider); }
+.follow-up-open {
+  display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; padding: 9px 4px 9px 14px;
+  color: var(--text-normal); text-decoration: none; -webkit-user-drag: none;
+}
+.follow-up-top { display: flex; align-items: center; gap: 0; min-width: 0; }
+.follow-up-top .session-badges { flex: 0 0 auto; margin-left: 8px; }
+.follow-up-title { flex: 1; min-width: 0; font-size: 13px; line-height: 1.5; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.follow-up-row.unread .follow-up-title { font-weight: 600; color: var(--text-primary); }
+.follow-up-note { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 1.4; color: var(--flag); }
+.follow-up-meta { display: flex; gap: 12px; justify-content: space-between; font-size: 11px; color: var(--text-secondary); }
+.follow-up-where { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.follow-up-time { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.follow-up-done {
+  display: flex; flex: 0 0 auto; align-items: center; justify-content: center; width: 48px;
+  border: 0; background: none; color: var(--text-secondary); cursor: pointer;
+}
+.follow-up-done:disabled { opacity: 0.4; cursor: wait; }
+.follow-up-open:focus-visible, .follow-up-done:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.follow-up-open:active { background: var(--surface); }
+@media (hover: hover) and (pointer: fine) {
+  .follow-up-open:hover { background: var(--surface); }
+  .follow-up-open:hover .follow-up-title { color: var(--text-primary); }
+  .follow-up-done:not(:disabled):hover { background: var(--surface-hover); color: var(--success-hover); }
+}
