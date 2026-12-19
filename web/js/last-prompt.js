@@ -33,8 +33,11 @@ function bubbleText(node) {
   return text ? text.textContent.replace(/\s+/g, ' ').trim() : '';
 }
 
+// Only what the user typed: hooks, background tasks and other sessions also post user messages.
 function isUserBubble(node) {
-  return node.matches(USER_BUBBLE) && !node.hidden && !!bubbleText(node);
+  if (!node.matches(USER_BUBBLE) || node.hidden) return false;
+  const text = bubbleText(node);
+  return !!text && !window.isInjectedUserText?.(text);
 }
 
 // User bubbles are children of .messages; walk back from the newest.
@@ -79,13 +82,19 @@ function hide() {
   if (float && !float.hidden) float.hidden = true;
 }
 
+// Lined up with the user bubbles: .messages less its padding (it sits inside #content's scrollbar).
 function show(content, text, ts) {
   const el = ensureFloat();
   const box = content.getBoundingClientRect();
+  const messages = content.querySelector('.messages');
+  const column = messages.getBoundingClientRect();
+  const style = window.getComputedStyle(messages);
+  const padLeft = parseFloat(style.paddingLeft) || 0;
+  const padRight = parseFloat(style.paddingRight) || 0;
   const time = relativeTime(ts);
   const top = layoutPixels(box.top) + 8;
-  const left = layoutPixels(box.left) + 12;
-  const width = Math.max(0, layoutPixels(box.width) - 24);
+  const left = layoutPixels(column.left) + padLeft;
+  const width = Math.max(0, layoutPixels(column.width) - padLeft - padRight);
   const key = [text, time, top, left, width].join('\n');
   if (key === written && !el.hidden) return;
   written = key;

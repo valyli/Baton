@@ -1,7 +1,7 @@
 /* Session page: the last message the user sent, floating over the top of the conversation (web/js/last-prompt.js). */
 .last-prompt-float {
   position: fixed; z-index: 99;
-  display: flex; flex-direction: column; gap: 2px; max-width: 760px; padding: 7px 12px;
+  display: flex; flex-direction: column; gap: 2px; padding: 7px 12px;
   border: 1px solid var(--border); border-radius: 10px;
   background: var(--bubble-user); color: var(--text-normal); box-shadow: var(--shadow-popover);
   font: inherit; text-align: left; cursor: pointer;

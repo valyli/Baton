@@ -28,7 +28,7 @@ test('the last-message float follows what is on screen and jumps to the message'
   const rects = new Map();
   const box = (top, height, left = 0, width = 800) => ({ top, bottom: top + height, height, left, right: left + width, width });
   window.Element.prototype.getBoundingClientRect = function () {
-    return rects.get(this.id || this.dataset.messageId) || box(0, 0);
+    return rects.get(this.id || this.dataset.messageId || this.className) || box(0, 0);
   };
   const scrolls = [];
   window.Element.prototype.scrollTo = function (options) { scrolls.push(options); };
@@ -50,6 +50,8 @@ test('the last-message float follows what is on screen and jumps to the message'
   };
   const content = document.getElementById('content');
   rects.set('content', box(60, 600, 100, 800));
+  // .messages fills #content except its 15px scrollbar.
+  rects.set('messages', box(60, 600, 100, 785));
 
   const vite = await createTestServer({
     root: path.join(ROOT, 'web'), logLevel: 'silent', appType: 'custom', server: { middlewareMode: true },
@@ -57,9 +59,16 @@ test('the last-message float follows what is on screen and jumps to the message'
   try {
     const { state } = await vite.ssrLoadModule('/js/state.js');
     const { _test } = await vite.ssrLoadModule('/js/last-prompt.js');
+    await vite.ssrLoadModule('/js/components/message.js');
     const float = () => document.getElementById('last-prompt-float');
     const shown = () => !!float() && !float().hidden;
-    const page = html => { content.innerHTML = '<div class="messages">' + html + '</div>'; _test.reset(); _test.update(); };
+    const column = messages => { messages.style.padding = '8px 12px'; };
+    new window.MutationObserver(() => content.querySelectorAll('.messages').forEach(column)).observe(content, { childList: true });
+    const page = html => {
+      content.innerHTML = '<div class="messages">' + html + '</div>';
+      column(content.querySelector('.messages'));
+      _test.reset(); _test.update();
+    };
     state.appState = { session: 's1', runtime: 'claude' };
     state.activeThreadId = null;
     state.rootSessionId = null;
@@ -75,8 +84,16 @@ test('the last-message float follows what is on screen and jumps to the message'
       assert.equal(float().querySelector('.last-prompt-time').textContent, '5m ago');
       assert.equal(float().style.top, '68px');
       assert.equal(float().style.left, '112px');
-      assert.equal(float().style.width, '776px');
+      assert.equal(float().style.width, '761px', 'as wide as a user bubble, clear of the scrollbar');
       assert.equal(float().tagName, 'BUTTON');
+    });
+
+    await context.test('skips user-role messages the user did not type', () => {
+      page(bubble('u1', 'First ask') + reply + bubble('u2', 'Add  the\n  retry <b>button</b>') + reply
+        + bubble('cs', 'This session is being continued from a previous conversation that ran out of context. Summary…') + reply
+        + bubble('sn', '[SYSTEM NOTIFICATION - NOT USER INPUT] background task finished')
+        + bubble('xs', '&lt;cross-session-message from="uds:peer"&gt;hi&lt;/cross-session-message&gt;') + reply);
+      assert.equal(float().querySelector('.last-prompt-text').textContent, 'Add the retry button');
     });
 
     await context.test('skips a message still being sent (hidden) and shows it once it appears', async () => {

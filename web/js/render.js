@@ -270,7 +270,9 @@ import { systemEventId } from './timeline.js';
     }
 
     for (let messageIndex = 0; messageIndex < messages.length; messageIndex++) {
-      const msg = messages[messageIndex];
+      const msg = window.isClaudeCompactSummaryMsg?.(messages[messageIndex])
+        ? { ...messages[messageIndex], type: 'summary' }
+        : messages[messageIndex];
       if (isToolResultOnly(msg)) continue;
       if (window.isSubagentNotificationMsg?.(msg)) continue;
 
