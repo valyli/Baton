@@ -191,6 +191,7 @@ import {
   var HOLD_MS = 400;
   var MAX_MS = 3 * 60 * 1000;
   var live = null;        // current streaming session
+  var merging = null;     // { cancelled } while a finished dictation waits for its fix-up
   var pressAt = null;  // pointerdown time of a press that started dictation
 
   function beginInsertion(focus) {
@@ -215,15 +216,23 @@ import {
   // identification Transcribe settles the language once per stream, so after every finished
   // utterance (a pause) the next one starts on a fresh stream; audio captured while it connects
   // is queued and sent once it opens. A fixed language keeps a single stream.
+  // Enhanced recognition (Auto only) also sends the same audio to one hidden fixed-language stream
+  // (`shadow`); when dictation stops both transcripts go to /api/voice/merge and the model's
+  // answer replaces the inserted text, unless the field changed in the meantime.
   var URL_FRESH_MS = 4 * 60 * 1000;
+  var MERGE_WAIT_MS = 8000;
 
   function startStream() {
     var AudioCtx = window.AudioContext || window.webkitAudioContext;
-    var chosen = (window.voiceSettings && window.voiceSettings().language) || 'auto';
+    var settings = (window.voiceSettings && window.voiceSettings()) || {};
+    var chosen = settings.language || 'auto';
     var session = { id: ++gen, context: null, stream: null, flush: null, segments: [], spare: null,
       language: chosen === 'system' ? transcribeLanguage(lang()) : chosen,
-      closing: false, autoSend: false, timer: 0 };
+      closing: false, autoSend: false, timer: 0, shadow: null, mergeModel: settings.mergeModel || 'sonnet' };
     session.rotate = session.language === 'auto';
+    var shadowLanguage = session.rotate && settings.enhance && window.voiceMergeLanguage ? window.voiceMergeLanguage() : '';
+    if (shadowLanguage) session.shadow = newStream(true);
+    if (merging) { merging.cancelled = true; merging = null; setMerging(false); }  // keep the previous text as it is
     live = session;
     beginInsertion(false);
     setRecording(true);
@@ -235,11 +244,16 @@ import {
     Promise.all([
       navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
       fetchUrl(session),
+      shadowLanguage ? fetchUrl(session, shadowLanguage).catch(function () { return ''; }) : '',
     ]).then(function (results) {
       session.stream = results[0];
       if (session.finished || live !== session) { releaseAudio(session); return; }
       if (session.rotate) prefetchUrl(session);
       connectSegment(session, first, results[1]);
+      if (session.shadow) {
+        if (results[2]) connectSegment(session, session.shadow, results[2]);
+        else dropShadow(session);
+      }
       if (session.closing) return;
       captureMicrophone(session.context, session.stream, function (chunk) { sendChunk(session, chunk); })
         .then(function (flush) {
@@ -253,8 +267,8 @@ import {
     session.timer = setTimeout(function () { stopStream(session, false); }, MAX_MS);
   }
 
-  function fetchUrl(session) {
-    return window.apiPost('/api/voice/stt-url', { language: session.language }).then(function (r) { return r.url; });
+  function fetchUrl(session, language) {
+    return window.apiPost('/api/voice/stt-url', { language: language || session.language }).then(function (r) { return r.url; });
   }
 
   function prefetchUrl(session) {
@@ -270,10 +284,31 @@ import {
       : session.spare.promise;
   }
 
+  function newStream(shadow) {
+    return { socket: null, collector: transcriptCollector(), queue: [], open: false, ended: false, closed: false,
+      shadow: !!shadow, failed: false };
+  }
+
   function newSegment(session) {
-    var segment = { socket: null, collector: transcriptCollector(), queue: [], open: false, ended: false, closed: false };
+    var segment = newStream(false);
     session.segments.push(segment);
     return segment;
+  }
+
+  function streamsDone(session) {
+    return session.segments.concat(session.shadow ? [session.shadow] : []).every(function (s) {
+      return s.closed || s.failed || !s.socket && !s.queue.length;
+    });
+  }
+
+  // The hidden stream is best effort: losing it only means the fix-up sees one transcript.
+  function dropShadow(session) {
+    var shadow = session.shadow;
+    if (!shadow || shadow.failed) return;
+    shadow.failed = true;
+    shadow.queue = [];
+    if (shadow.socket && shadow.socket.readyState <= WebSocket.OPEN) shadow.socket.close();
+    if (session.closing && !session.finished && streamsDone(session)) finishStream(session);
   }
 
   function currentSegment(session) { return session.segments[session.segments.length - 1]; }
@@ -286,6 +321,12 @@ import {
     var segment = currentSegment(session);
     if (!segment || segment.ended) return;
     var frame = encodeAudioEvent(chunk);
+    deliver(segment, frame);
+    var shadow = session.shadow;
+    if (shadow && !shadow.ended && !shadow.failed) deliver(shadow, frame);
+  }
+
+  function deliver(segment, frame) {
     if (segment.open) segment.socket.send(frame);
     else segment.queue.push(frame);
   }
@@ -323,22 +364,28 @@ import {
       try { message = decodeEvent(new Uint8Array(event.data)); } catch (e) { return; }
       if (message.headers[':message-type'] !== 'event') {
         console.warn('Transcribe:', message.headers[':exception-type'] || message.headers[':error-code'], message.body);
-        failStream(session, 'Voice input stopped');
+        if (segment.shadow) dropShadow(session);
+        else failStream(session, 'Voice input stopped');
         return;
       }
       if (session.finished) return;
       segment.collector.apply(message.body);
+      if (segment.shadow) return;
       onResult(sessionText(session), false);
       if (session.rotate && !session.closing && segment === currentSegment(session) && segment.collector.settled()) {
         rotateSegment(session);
       }
     };
-    socket.onerror = function () { if (!session.closing && !segment.ended) failStream(session, 'Voice input connection failed'); };
+    socket.onerror = function () {
+      if (segment.shadow) { if (!segment.ended) dropShadow(session); }
+      else if (!session.closing && !segment.ended) failStream(session, 'Voice input connection failed');
+    };
     socket.onclose = function () {
       segment.closed = true;
+      if (segment.shadow && !segment.ended) dropShadow(session);
       if (session.closing) {
-        if (session.segments.every(function (s) { return s.closed || !s.socket && !s.queue.length; })) finishStream(session);
-      } else if (!segment.ended) {
+        if (streamsDone(session)) finishStream(session);
+      } else if (!segment.ended && !segment.shadow) {
         failStream(session, 'Voice input connection lost');
       }
     };
@@ -360,7 +407,8 @@ import {
     session.restorePlaceholder();
     var segment = currentSegment(session);
     if (segment) endSegment(segment);
-    if (session.segments.every(function (s) { return s.closed || !s.socket && !s.queue.length; })) finishStream(session);
+    if (session.shadow && !session.shadow.failed) endSegment(session.shadow);
+    if (streamsDone(session)) finishStream(session);
     else session.timer = setTimeout(function () { finishStream(session); }, 6000);
   }
 
@@ -369,7 +417,7 @@ import {
     session.finished = true;
     clearTimeout(session.timer);
     releaseAudio(session);
-    session.segments.forEach(function (segment) {
+    session.segments.concat(session.shadow ? [session.shadow] : []).forEach(function (segment) {
       if (segment.socket && segment.socket.readyState <= WebSocket.OPEN) segment.socket.close();
     });
     if (live !== session) return;
@@ -378,11 +426,61 @@ import {
     session.restorePlaceholder();
     var text = sessionText(session);
     if (text) onResult(text, false);
+    var shadowText = session.shadow && !session.shadow.failed ? session.shadow.collector.text() : '';
+    // Only a dictation inserted in one piece (no edits while speaking) can be replaced whole.
+    if (session.shadow && (text || shadowText) && base === 0 && interimLen === text.length
+        && input().value === lastValue) {
+      var shown = { anchor: anchor, length: interimLen, value: input().value };
+      commitInsertion();
+      mergeDictation(session, text, shadowText, shown);
+      return;
+    }
     commitInsertion();
+    autoSendAfter(session, text);
+  }
+
+  function autoSendAfter(session, text) {
     if (session.autoSend && text && window.voiceSettings && window.voiceSettings().autoSend
         && typeof window.onSendBtnClick === 'function') {
       setTimeout(window.onSendBtnClick, 0);
     }
+  }
+
+  function setMerging(on) {
+    var btn = document.getElementById('mic-btn');
+    if (btn) btn.classList.toggle('merging', on);
+    input().classList.toggle('voice-merging', on);
+  }
+
+  function mergeDictation(session, text, shadowText, shown) {
+    var job = { cancelled: false, done: false };
+    merging = job;
+    setMerging(true);
+    var settle = function (result) {
+      if (job.done) return;
+      job.done = true;
+      clearTimeout(job.timer);
+      if (merging === job) { merging = null; setMerging(false); }
+      var el = input();
+      // Typing, sending or a new dictation since the text appeared: leave the field alone.
+      if (job.cancelled || el.value !== shown.value) return;
+      // Without an answer, fall back to the hidden stream when the shown one heard nothing.
+      var next = result && typeof result.text === 'string' && result.text ? result.text : text || shadowText;
+      if (next !== text) {
+        var end = shown.anchor + shown.length;
+        var caretAtEnd = el.selectionStart === end && el.selectionEnd === end;
+        el.value = el.value.slice(0, shown.anchor) + next + el.value.slice(end);
+        if (caretAtEnd) el.setSelectionRange(shown.anchor + next.length, shown.anchor + next.length);
+        lastValue = el.value;
+        if (anchor === end) anchor = shown.anchor + next.length;
+        el.dispatchEvent(new Event('input'));
+      }
+      // A rewrite the server flags as very different waits for the user to look before sending.
+      if (!(result && result.review)) autoSendAfter(session, next);
+    };
+    window.apiPost('/api/voice/merge', { auto: text, zh: shadowText, model: session.mergeModel })
+      .then(settle, function () { settle(null); });
+    job.timer = setTimeout(function () { settle(null); }, MERGE_WAIT_MS);
   }
 
   function failStream(session, message) {

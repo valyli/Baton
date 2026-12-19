@@ -67,20 +67,62 @@ export function decodeEvent(bytes) {
   return { headers, body: decoder.decode(bytes.subarray(12 + headersLength, total - 4)) };
 }
 
-// Float32 samples at `rate` -> 16 kHz little-endian Int16 bytes (box-filter decimation).
-export function toPcm16(samples, rate) {
-  const ratio = rate / TARGET_RATE;
-  const length = Math.floor(samples.length / ratio);
-  const out = new DataView(new ArrayBuffer(length * 2));
-  for (let i = 0; i < length; i++) {
-    const start = Math.floor(i * ratio);
-    const end = Math.max(start + 1, Math.floor((i + 1) * ratio));
-    let sum = 0;
-    for (let j = start; j < end && j < samples.length; j++) sum += samples[j];
-    const value = Math.max(-1, Math.min(1, sum / (end - start)));
+// Float32 samples (-1..1) -> little-endian Int16 bytes.
+export function floatToPcm16(samples) {
+  const out = new DataView(new ArrayBuffer(samples.length * 2));
+  for (let i = 0; i < samples.length; i++) {
+    const value = Math.max(-1, Math.min(1, samples[i]));
     out.setInt16(i * 2, value < 0 ? value * 0x8000 : value * 0x7FFF, true);
   }
   return new Uint8Array(out.buffer);
+}
+
+// Microphone rate -> 16 kHz PCM across consecutive capture blocks. Each output sample is a
+// windowed-sinc low-pass (Blackman, cutoff 0.45 of the lower Nyquist) evaluated at its own
+// instant; the tail of every block is kept for the next, so nothing is dropped or aliased.
+// Non-integer ratios (44.1 kHz) use the nearest of 128 precomputed fractional phases.
+export function pcmResampler(rate) {
+  const step = rate / TARGET_RATE;
+  if (step === 1) return { push: floatToPcm16, flush: () => new Uint8Array(0) };
+  const half = Math.ceil(8 * Math.max(1, step));
+  const cutoff = 0.45 / Math.max(1, step);
+  const phases = Number.isInteger(step) ? 1 : 128;
+  const kernels = Array.from({ length: phases }, (_, p) => {
+    const kernel = new Float64Array(2 * half);
+    let sum = 0;
+    for (let j = 0; j < kernel.length; j++) {
+      const d = j - half + 1 - p / phases;
+      const x = 2 * cutoff * d;
+      const taper = 0.42 + 0.5 * Math.cos(Math.PI * d / half) + 0.08 * Math.cos(2 * Math.PI * d / half);
+      kernel[j] = (x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * Math.max(0, taper);
+      sum += kernel[j];
+    }
+    return kernel.map(v => v / sum);
+  });
+  let buffer = new Float32Array(half - 1);  // silence before the first sample
+  let time = half - 1;                       // next output instant, in buffer samples
+  function push(samples) {
+    const input = new Float32Array(buffer.length + samples.length);
+    input.set(buffer);
+    input.set(samples, buffer.length);
+    const out = [];
+    for (;;) {
+      let base = Math.floor(time);
+      let phase = Math.round((time - base) * phases);
+      if (phase === phases) { base++; phase = 0; }
+      if (base + half >= input.length) break;
+      const kernel = kernels[phase];
+      let acc = 0;
+      for (let j = 0, k = base - half + 1; j < kernel.length; j++, k++) acc += input[k] * kernel[j];
+      out.push(acc);
+      time += step;
+    }
+    const keep = Math.floor(time) - half + 1;
+    buffer = input.slice(keep);
+    time -= keep;
+    return floatToPcm16(out);
+  }
+  return { push, flush: () => push(new Float32Array(half + Math.ceil(step))) };
 }
 
 // Chinese segments join directly; Latin words keep a space between segments.
@@ -130,8 +172,8 @@ export async function captureMicrophone(context, stream, onChunk) {
   sink.gain.value = 0;
   sink.connect(context.destination);
   let pending = new Uint8Array(0);
-  const push = samples => {
-    const bytes = toPcm16(samples, context.sampleRate);
+  const resampler = pcmResampler(context.sampleRate);
+  const append = bytes => {
     const merged = new Uint8Array(pending.length + bytes.length);
     merged.set(pending);
     merged.set(bytes, pending.length);
@@ -139,6 +181,7 @@ export async function captureMicrophone(context, stream, onChunk) {
     for (; merged.length - offset >= CHUNK_BYTES; offset += CHUNK_BYTES) onChunk(merged.slice(offset, offset + CHUNK_BYTES));
     pending = merged.slice(offset);
   };
+  const push = samples => append(resampler.push(samples));
   let node;
   if (context.audioWorklet && typeof AudioWorkletNode === 'function') {
     const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
@@ -155,6 +198,7 @@ export async function captureMicrophone(context, stream, onChunk) {
   return function flush() {
     source.disconnect();
     node.disconnect();
+    append(resampler.flush());
     if (pending.length) onChunk(pending);
     pending = new Uint8Array(0);
   };

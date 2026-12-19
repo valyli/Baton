@@ -34,9 +34,9 @@ window.apiPost = async (path, body) => {
   return { url: 'https://audio/' + posts.length, mode: body.text.length > body.threshold && body.brief ? 'brief' : 'original' };
 };
 
-const configFetch = enabled => async (url, init) => {
+const configFetch = (enabled, mergeLanguage) => async (url, init) => {
   configCalls.push({ url, key: init.headers['x-api-key'] });
-  return { ok: true, json: async () => ({ enabled }) };
+  return { ok: true, json: async () => (mergeLanguage === undefined ? { enabled } : { enabled, mergeLanguage }) };
 };
 const configCalls = [];
 
@@ -205,4 +205,96 @@ test('Settings switches persist voice preferences', async () => {
   assert.equal(root.querySelector('[data-voice-language="auto"]').getAttribute('aria-pressed'), 'true');
   root.querySelector('[data-voice-language="zh-CN"]').click();
   assert.equal(voice.voiceSettings().language, 'zh-CN');
+});
+
+test('the AI fix-up language comes from the server and is cached per server', async () => {
+  await reset();
+  assert.equal(voice.voiceMergeLanguage(), '', 'older servers have no fix-up');
+  await voice.refreshVoiceAvailability(configFetch(true, 'zh-CN'));
+  assert.equal(voice.voiceMergeLanguage(), 'zh-CN');
+  assert.equal(window.voiceMergeLanguage(), 'zh-CN');
+  assert.deepEqual(JSON.parse(localStorage.getItem('baton-voice-merge')), { 'https://baton.test/v1': 'zh-CN' });
+  await voice.refreshVoiceAvailability(configFetch(false, 'zh-CN'));
+  assert.equal(voice.voiceMergeLanguage(), '');
+  assert.equal(voice.voiceSettings().enhance, false, 'off until turned on in Settings');
+  assert.equal(voice.voiceSettings().mergeModel, 'sonnet');
+});
+
+test('common words split on commas, Chinese commas and new lines', () => {
+  assert.deepEqual(voice.parseVoiceWords('GMM, AI QA，测试栈、worktree\n\n Case Loop ;'), ['GMM', 'AI QA', '测试栈', 'worktree', 'Case Loop']);
+  assert.deepEqual(voice.parseVoiceWords(''), []);
+});
+
+test('Settings turns on the AI fix-up, picks the model and saves common words', async () => {
+  await reset();
+  await voice.refreshVoiceAvailability(configFetch(true, 'zh-CN'));
+  const root = document.createElement('div');
+  root.hidden = true;
+  root.innerHTML = '<div class="voice-enhance" hidden><input id="voiceEnhance" type="checkbox">'
+    + '<button data-voice-merge-model="sonnet"></button><button data-voice-merge-model="haiku"></button>'
+    + '<textarea id="voiceWords"></textarea></div>';
+  document.body.append(root);
+  const calls = [];
+  window.api = async path => { calls.push(['get', path]); return { words: ['GMM', 'worktree'] }; };
+  window.apiPost = async (path, body) => { calls.push(['post', path, body]); return { words: body.words.slice(0, 2) }; };
+  voice.mountVoiceSettings(root);
+  await settle();
+  assert.equal(root.querySelector('.voice-enhance').hidden, false);
+  assert.equal(root.querySelector('[data-voice-merge-model="sonnet"]').getAttribute('aria-pressed'), 'true');
+  root.querySelector('#voiceEnhance').click();
+  root.querySelector('[data-voice-merge-model="haiku"]').click();
+  assert.equal(voice.voiceSettings().enhance, true);
+  assert.equal(voice.voiceSettings().mergeModel, 'haiku');
+  const area = root.querySelector('#voiceWords');
+  assert.equal(area.value, 'GMM\nworktree');
+  area.dispatchEvent(new window.Event('change'));
+  assert.equal(calls.length, 1, 'unchanged words are not saved again');
+  area.value = 'GMM、Baton, worktree';
+  area.dispatchEvent(new window.Event('change'));
+  await settle();
+  assert.deepEqual(calls.at(-1), ['post', '/api/voice/words', { words: ['GMM', 'Baton', 'worktree'] }]);
+  assert.equal(area.value, 'GMM\nBaton', 'shows what the server kept');
+  root.remove();
+});
+
+test('common words are saved when typing pauses or the page goes away, without a blur', async (t) => {
+  await reset();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await voice.refreshVoiceAvailability(configFetch(true, 'zh-CN'));
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="voice-enhance" hidden><textarea id="voiceWords"></textarea></div>';
+  document.body.append(root);
+  const posts = [];
+  window.api = async () => ({ words: [] });
+  window.apiPost = async (path, body) => { posts.push(body.words); return { words: body.words }; };
+  voice.mountVoiceSettings(root);
+  await settle();
+  const area = root.querySelector('#voiceWords');
+  area.value = 'GMM，测试';
+  area.dispatchEvent(new window.Event('input'));
+  t.mock.timers.tick(1000);
+  area.value = 'GMM，测试栈';
+  area.dispatchEvent(new window.Event('input'));
+  t.mock.timers.tick(1500);
+  await settle();
+  assert.deepEqual(posts, [['GMM', '测试栈']]);
+  assert.equal(area.value, 'GMM，测试栈', 'typing is not rewritten');
+  area.value = 'GMM，测试栈，Baton';
+  area.dispatchEvent(new window.Event('input'));
+  window.dispatchEvent(new window.Event('pagehide'));
+  await settle();
+  assert.deepEqual(posts.at(-1), ['GMM', '测试栈', 'Baton']);
+  t.mock.timers.tick(1500);
+  window.dispatchEvent(new window.Event('pagehide'));
+  assert.equal(posts.length, 2, 'nothing pending, nothing sent again');
+  root.remove();
+});
+
+test('Settings hides the AI fix-up on servers without it', async () => {
+  await reset();
+  const root = document.createElement('div');
+  root.innerHTML = '<div class="voice-enhance" hidden><textarea id="voiceWords"></textarea></div>';
+  window.api = async () => { throw new Error('should not load words'); };
+  voice.mountVoiceSettings(root);
+  assert.equal(root.querySelector('.voice-enhance').hidden, true);
 });

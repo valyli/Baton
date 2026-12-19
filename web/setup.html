@@ -77,6 +77,12 @@
   .voice-settings[hidden] { display: none; }
   .voice-settings h2 { margin: 0; }
   .voice-settings .hint { margin: 0; }
+  .voice-settings textarea {
+    width: 100%; min-height: 72px; padding: 10px 12px; resize: vertical; font: inherit; font-size: 14px; line-height: 1.5;
+    background: var(--canvas); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .voice-enhance { display: flex; flex-direction: column; gap: 14px; }
+  .voice-enhance[hidden] { display: none; }
   .session-title-status { white-space: pre-line; }
   .session-title-status.failing { color: var(--warning); }
   .session-org-status { color: var(--danger); }
@@ -216,6 +222,22 @@
     <strong>Send after dictation</strong>
     <input id="voiceAutoSend" class="switch" type="checkbox" role="switch">
   </label>
+  <div class="voice-enhance" hidden>
+    <label class="setting-row">
+      <strong>Fix dictation with AI</strong>
+      <input id="voiceEnhance" class="switch" type="checkbox" role="switch">
+    </label>
+    <div class="setting-row">
+      <strong>Fix-up model</strong>
+      <div class="platform-switch" role="group" aria-label="Fix-up model">
+        <button class="platform-option" data-voice-merge-model="sonnet" title="More accurate">Sonnet</button>
+        <button class="platform-option" data-voice-merge-model="haiku" title="Cheaper and a little faster">Haiku</button>
+      </div>
+    </div>
+    <label for="voiceWords"><strong>Words you often say</strong></label>
+    <textarea id="voiceWords" placeholder="Project names, product names, terms — separated by commas or new lines"></textarea>
+    <p class="hint">With Auto language, each dictation also runs a Chinese-only recognition. When you stop, the model compares both results, fixes misheard words using your word list, and replaces the text before it is sent (about one more second). Your edits made before the fix arrives are kept. Words are saved to this server.</p>
+  </div>
   <p class="hint">Brief: a reply longer than this many characters is condensed before it is read. New Sessions take this choice; the Brief chip changes it per Session.</p>
 </div>
 <section id="textSizeSettings" class="section text-size-setting" aria-labelledby="textSizeTitle" hidden>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  crc32, decodeEvent, encodeAudioEvent, encodeEvent, joinTranscript, toPcm16,
+  crc32, decodeEvent, encodeAudioEvent, encodeEvent, floatToPcm16, joinTranscript, pcmResampler,
   transcribeLanguage, transcriptCollector,
 } from '../../web/js/components/voice-stream.js';
 
@@ -33,13 +33,55 @@ test('decodes Transcribe transcript and exception events', () => {
   assert.equal(error.headers[':exception-type'], 'BadRequestException');
 });
 
-test('downsamples float audio to 16 kHz little-endian PCM', () => {
-  const samples = new Float32Array(480).fill(0.5);
-  const pcm = toPcm16(samples, 48000);
-  assert.equal(pcm.length, 160 * 2);
-  const view = new DataView(pcm.buffer);
+test('converts float audio to little-endian 16-bit PCM', () => {
+  const view = new DataView(floatToPcm16(new Float32Array([0.5, -2, 2])).buffer);
   assert.equal(view.getInt16(0, true), Math.trunc(0.5 * 0x7FFF));
-  assert.equal(new DataView(toPcm16(new Float32Array([-2]), 16000).buffer).getInt16(0, true), -0x8000);
+  assert.equal(view.getInt16(2, true), -0x8000);
+  assert.equal(view.getInt16(4, true), 0x7FFF);
+});
+
+function resample(rate, samples, block) {
+  const resampler = pcmResampler(rate);
+  const parts = [];
+  for (let i = 0; i < samples.length; i += block) parts.push(resampler.push(samples.subarray(i, i + block)));
+  parts.push(resampler.flush());
+  const bytes = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let offset = 0;
+  for (const part of parts) { bytes.set(part, offset); offset += part.length; }
+  const view = new DataView(bytes.buffer);
+  return Array.from({ length: bytes.length / 2 }, (_, i) => view.getInt16(i * 2, true) / 0x8000);
+}
+
+function tone(rate, seconds, hz) {
+  return Float32Array.from({ length: rate * seconds }, (_, i) => 0.5 * Math.sin(2 * Math.PI * hz * i / rate));
+}
+
+test('resamples microphone rates to 16 kHz without dropping samples between blocks', () => {
+  for (const rate of [48000, 44100]) {
+    const out = resample(rate, tone(rate, 1, 1000), 128);
+    // One output per 1/16000 s of input, plus the flushed tail.
+    assert.ok(Math.abs(out.length - 16000) <= 2, `${rate}: ${out.length}`);
+    // The 1 kHz tone survives at the same amplitude and phase (no speed-up, no gaps).
+    let worst = 0;
+    for (let i = 100; i < 15900; i++) worst = Math.max(worst, Math.abs(out[i] - 0.5 * Math.sin(2 * Math.PI * 1000 * i / 16000)));
+    assert.ok(worst < 0.01, `${rate}: error ${worst}`);
+  }
+});
+
+test('resampler output does not depend on the capture block size', () => {
+  const samples = tone(48000, 0.2, 700);
+  assert.deepEqual(resample(48000, samples, 128), resample(48000, samples, 4096));
+  const cd = tone(44100, 0.2, 700);
+  const small = resample(44100, cd, 128);
+  const large = resample(44100, cd, 4096);
+  assert.equal(small.length, large.length);
+  // The fractional step adds up differently per block; it may round to a neighbouring phase only.
+  assert.ok(small.every((v, i) => Math.abs(v - large[i]) < 0.002));
+  // The flush keeps the last samples: the tone is still there right up to the end.
+  const end = resample(44100, tone(44100, 1, 1000), 128);
+  for (let i = 15950; i < 16000; i++) assert.ok(Math.abs(end[i] - 0.5 * Math.sin(2 * Math.PI * 1000 * i / 16000)) < 0.02, `tail ${i}`);
+  assert.deepEqual(resample(16000, samples, 128), resample(16000, samples, 999));
+  assert.equal(resample(16000, samples, 128).length, samples.length);  // 16 kHz passes straight through
 });
 
 test('transcript collector keeps finals and the live partial', () => {

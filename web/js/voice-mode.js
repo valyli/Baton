@@ -6,7 +6,7 @@ import { showToast } from './components/toast.js';
 
 const SETTINGS_KEY = 'baton-voice-settings';
 const SESSION_PREFIX = 'baton-voice:';
-const DEFAULTS = { autoRead: true, brief: true, threshold: 300, autoSend: false, language: 'auto' };
+const DEFAULTS = { autoRead: true, brief: true, threshold: 300, autoSend: false, language: 'auto', enhance: false, mergeModel: 'sonnet' };
 export const BRIEF_THRESHOLDS = [200, 300, 500];
 
 function readJson(key) {
@@ -43,9 +43,19 @@ function saveSessionVoice(sessionId, patch) {
 }
 
 // The server answers /api/voice/config only when voice mode is deployed (VoiceMode=true); older
-// or voice-off stacks hide every voice control. The last answer is cached per server.
+// or voice-off stacks hide every voice control. The last answer is cached per server, along with
+// the language of the hidden second stream for AI fix-up (empty on servers without /api/voice/merge).
 const AVAILABLE_KEY = 'baton-voice-available';
+const MERGE_KEY = 'baton-voice-merge';
 let available = null;
+let mergeLanguage = null;
+
+export function voiceMergeLanguage() {
+  if (mergeLanguage === null) {
+    try { mergeLanguage = String(JSON.parse(localStorage.getItem(MERGE_KEY) || '{}')[state.SERVER] || ''); } catch { mergeLanguage = ''; }
+  }
+  return mergeLanguage;
+}
 
 export function voiceAvailable() {
   if (available === null) {
@@ -56,19 +66,25 @@ export function voiceAvailable() {
 
 export async function refreshVoiceAvailability(fetchImpl = globalThis.fetch) {
   let next = false;
+  let merge = '';
   try {
     if (state.SERVER && state.KEY) {
       const response = await fetchImpl(state.SERVER + '/api/voice/config', { headers: { 'x-api-key': state.KEY } });
-      next = response.ok && (await response.json()).enabled === true;
+      const config = response.ok ? await response.json() : {};
+      next = config.enabled === true;
+      merge = next && typeof config.mergeLanguage === 'string' ? config.mergeLanguage : '';
     }
   } catch { next = false; }
   const changed = next !== voiceAvailable();
   available = next;
-  try {
-    const cache = JSON.parse(localStorage.getItem(AVAILABLE_KEY) || '{}');
-    cache[state.SERVER] = next;
-    localStorage.setItem(AVAILABLE_KEY, JSON.stringify(cache));
-  } catch {}
+  mergeLanguage = merge;
+  for (const [key, value] of [[AVAILABLE_KEY, next], [MERGE_KEY, merge]]) {
+    try {
+      const cache = JSON.parse(localStorage.getItem(key) || '{}');
+      cache[state.SERVER] = value;
+      localStorage.setItem(key, JSON.stringify(cache));
+    } catch {}
+  }
   if (changed) {
     if (!next) { window.stopDictation?.(); stopVoicePlayback(); }
     window.updateBreadcrumb?.();
@@ -282,6 +298,7 @@ window.toggleVoiceBrief = function () {
 window.voiceModeActive = voiceModeActive;
 window.voiceModeControl = voiceModeControl;
 window.voiceSettings = voiceSettings;
+window.voiceMergeLanguage = voiceMergeLanguage;
 
 // ---------- Settings page ----------
 
@@ -303,6 +320,7 @@ export function mountVoiceSettings(root = document.getElementById('voiceSettings
   bind('voiceAutoRead', 'autoRead');
   bind('voiceBriefDefault', 'brief');
   bind('voiceAutoSend', 'autoSend');
+  bind('voiceEnhance', 'enhance');
   for (const button of root.querySelectorAll('[data-voice-language]')) {
     button.setAttribute('aria-pressed', String(button.dataset.voiceLanguage === settings.language));
     button.addEventListener('click', () => {
@@ -310,6 +328,14 @@ export function mountVoiceSettings(root = document.getElementById('voiceSettings
       for (const other of root.querySelectorAll('[data-voice-language]')) other.setAttribute('aria-pressed', String(other === button));
     });
   }
+  for (const button of root.querySelectorAll('[data-voice-merge-model]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.voiceMergeModel === settings.mergeModel));
+    button.addEventListener('click', () => {
+      saveVoiceSettings({ mergeModel: button.dataset.voiceMergeModel });
+      for (const other of root.querySelectorAll('[data-voice-merge-model]')) other.setAttribute('aria-pressed', String(other === button));
+    });
+  }
+  mountVoiceWords(root);
   for (const button of root.querySelectorAll('[data-brief-threshold]')) {
     const value = Number(button.dataset.briefThreshold);
     button.setAttribute('aria-pressed', String(value === settings.threshold));
@@ -319,6 +345,52 @@ export function mountVoiceSettings(root = document.getElementById('voiceSettings
     });
   }
   root.hidden = false;
+}
+
+// Common words live on the server (per account) so the fix-up prompt sees them from any device.
+export function parseVoiceWords(text) {
+  return String(text || '').split(/[,，、;；\n]+/).map(word => word.trim()).filter(Boolean);
+}
+
+const WORDS_SAVE_MS = 1500;
+
+function mountVoiceWords(root) {
+  const section = root.querySelector('.voice-enhance');
+  const area = root.querySelector('#voiceWords');
+  if (!section || !voiceMergeLanguage()) return;
+  section.hidden = false;
+  if (!area || !window.api || !window.apiPost) return;
+  let saved = null;
+  window.api('/api/voice/words').then(result => {
+    saved = (result.words || []).join('\n');
+    if (!area.value) area.value = saved;
+  }, () => { saved = ''; });
+  // Saved shortly after typing stops as well as on blur: on a phone, leaving Settings often never
+  // blurs the field.
+  let timer = null;
+  let sent = 0;
+  const save = done => {
+    clearTimeout(timer);
+    timer = null;
+    const words = parseVoiceWords(area.value);
+    if (saved !== null && words.join('\n') === saved) {
+      if (done) area.value = saved;
+      return;
+    }
+    const mine = ++sent;
+    window.apiPost('/api/voice/words', { words }).then(result => {
+      if (mine !== sent) return;
+      saved = (result.words || []).join('\n');
+      if (done) area.value = saved;
+      showToast('Words saved');
+    }, () => showToast('Could not save the words'));
+  };
+  area.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => save(false), WORDS_SAVE_MS);
+  });
+  area.addEventListener('change', () => save(true));
+  window.addEventListener('pagehide', () => { if (timer) save(false); });
 }
 
 if (typeof document !== 'undefined' && !globalThis.__VOICE_NO_AUTO_REFRESH__) void refreshVoiceAvailability();
