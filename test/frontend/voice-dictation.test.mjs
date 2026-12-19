@@ -73,6 +73,14 @@ function reset() {
   window.initVoiceButton();
 }
 
+test('the mic works without initVoiceButton when the bar was shown before this module loaded', async () => {
+  press('pointerdown');
+  await settle();
+  assert.ok(posts.some(post => post.path === '/api/voice/stt-url'));
+  press('pointerdown');
+  await settle();
+});
+
 test('the mic shows only in voice mode outside iOS', () => {
   reset();
   voiceOn = false;

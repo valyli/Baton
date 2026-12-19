@@ -523,4 +523,7 @@ import {
     if (!native()) return;  // streaming mic is driven by pointer events
     if (recording) stop(); else start();
   };
+
+  // Bind now too: the input bar or a saved voice mode can show the mic before this module has loaded.
+  bindStreamingMic();
 })();
