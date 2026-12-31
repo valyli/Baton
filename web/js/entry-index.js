@@ -26,6 +26,7 @@ import './project/browser.js';
 import './project/goto.js';
 import './scroll-indicator.js';
 import './last-prompt.js';
+import './session-search.js';
 import { initMacosZoom } from './macos-zoom.js';
 import { initPageZoomShortcuts } from './page-zoom.js';
 import { initMacosTabs } from './macos-tabs.js';

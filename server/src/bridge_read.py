@@ -689,6 +689,45 @@ async def get_sessions(
     return result
 
 
+SESSION_LOOKUP_LIMIT = 100
+SESSION_LOOKUP_ATTRIBUTE_NAMES = {
+    **LEGACY_SESSION_LIST_ATTRIBUTE_NAMES,
+    "#device": "deviceName",
+    "#project": "projectHash",
+}
+
+
+@read_router.post("/session-lookup")
+async def post_session_lookup(request: Request):
+    """Current list rows for sessions named by device, project and id (search results)."""
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    refs = body.get("sessions") if isinstance(body, dict) else None
+    if not isinstance(refs, list) or len(refs) > SESSION_LOOKUP_LIMIT:
+        raise HTTPException(status_code=400, detail="Invalid sessions")
+    keys = []
+    for ref in refs:
+        fields = [ref.get(name) if isinstance(ref, dict) else None for name in ("device", "project", "sessionId")]
+        if not all(isinstance(value, str) and value and "#" not in value and len(value) <= 512 for value in fields):
+            raise HTTPException(status_code=400, detail="Invalid session reference")
+        keys.append("SESS#" + "#".join(fields))
+    sessions_table, _ = _tables()
+    account_id = _account_id(request)
+    loop = asyncio.get_running_loop()
+    rows = await loop.run_in_executor(None, lambda: session_org._rows_by_sk(
+        sessions_table, account_id, list(dict.fromkeys(keys)), ", ".join(SESSION_LOOKUP_ATTRIBUTE_NAMES),
+        SESSION_LOOKUP_ATTRIBUTE_NAMES, "session-lookup"))
+    sessions = []
+    for row in rows:
+        entry = session_list_entry(row, detached=False)
+        entry["deviceName"] = row.get("deviceName", "")
+        entry["projectHash"] = row.get("projectHash", "")
+        sessions.append(entry)
+    return {"sessions": sessions}
+
+
 @read_router.get("/session-threads")
 async def get_session_threads(
     request: Request,

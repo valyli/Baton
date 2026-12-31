@@ -459,11 +459,11 @@ function connectWs(_, projectHash) {
     state.wsRealtimeStatusText = '';
     if (window.resetCommandRequest) window.resetCommandRequest();
     setWsStatus('disconnected');
-    if (state.appState.session || state.projectFilesOpen || state.gitStatusOpen) {
+    if (state.appState.session || state.projectFilesOpen || state.gitStatusOpen || state.sessionSearchOpen) {
       setWsStatus('reconnecting');
       _wsReconnectTimer = setTimeout(function () {
         _wsReconnectTimer = null;
-        if (state.appState.session || state.projectFilesOpen || state.gitStatusOpen) connectWs();
+        if (state.appState.session || state.projectFilesOpen || state.gitStatusOpen || state.sessionSearchOpen) connectWs();
       }, 3000);
     }
   };
@@ -1067,6 +1067,8 @@ function dispatchWsMessage(msg) {
     } else if (msg.action === 'project_files' || msg.action === 'git_status'
       || msg.action === 'tool_details') {
       handleWsRpcMessage(msg);
+    } else if (msg.action === 'session_search') {
+      window.handleSessionSearchMessage?.(msg);
     } else if (msg.action === 'file_ready') {
       if (window.handleFileReady) window.handleFileReady(msg);
     } else if (msg.action === 'file_progress') {

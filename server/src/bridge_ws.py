@@ -16,6 +16,7 @@ from project.files_ws import handle_project_files
 from project.tool_details_ws import handle_tool_details
 from project.git_ws import handle_git_status
 from project.session_ws import handle_session_rename
+from project.search_ws import handle_session_search
 from terminal_ws import handle_terminal_poc
 from terminal_direct_ws import handle_terminal_direct, terminal_direct_disconnect
 from preview_tunnel_ws import handle_preview_tunnel, preview_tunnel_disconnect
@@ -366,6 +367,8 @@ def _handle_connect(event, connection_id):
             item["terminalStartup"] = 1
     if role == "bridge" and qs.get("preview") == "1":
         item["previewProtocol"] = 1
+    if role == "bridge" and qs.get("search") == "1":
+        item["sessionSearch"] = 1
     if role in ("terminal_data", "realtime_data", "preview_data"):
         item["terminalDataEndpoint"] = connected_endpoint
     if role in ("app", "bridge") and qs.get("realtime") == "1":
@@ -595,6 +598,14 @@ def _handle_message(event, connection_id, endpoint):
             query_connections=_query_connections,
             post_to_connection=_post_to_connection,
             connections_table=_connections_table,
+        )
+    elif action == "session_search":
+        return handle_session_search(
+            body, role, connection_id, account_id, endpoint,
+            query_connections=_query_connections,
+            post_to_connection=_post_to_connection,
+            connections_table=_connections_table,
+            bridge_device=conn.get("deviceName", ""),
         )
     elif action == "tool_details":
         return handle_tool_details(

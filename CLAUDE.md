@@ -201,6 +201,22 @@ Done:
   page loads; while Archived is collapsed, preloading stops once pages are past the cutoff.
 - Code: `server/src/session_org.py`, `web/js/session-org.js`, `web/js/components/session-org-modal.js`.
 
+### Session Search: COMPLETE
+- Home magnifier (left of the gear) or Ctrl+K / ⌘K opens a page that finds which sessions something
+  was said in: the user's messages and the AI's text replies, never tool calls or output, in Claude
+  Code and Codex sessions on every online device. Words separated by spaces must all be in one
+  message; text without spaces matches whole. Chips All / Said by me / Said by AI and a device
+  picker; ≤ 50 sessions newest first, ≤ 3 highlighted snippets each.
+- Each Bridge keeps its own index under `~/.baton-bridge/search-index` (`session-search-index.mjs`,
+  in a worker that stops after 10 idle minutes): a manifest plus one shard of dialogue text per
+  session, read incrementally from the transcript's byte offset (Codex rollouts are re-read whole,
+  large ones at most every 30 s, over 96 MB left out). A deleted transcript stays searchable,
+  marked deleted, for 90 days. Nothing is indexed in the cloud; the server only forwards the
+  `session_search` action (`server/src/project/search_ws.py`) to Bridges connected with `search=1`.
+- Opening a result loads the session and its find bar ("Search: X 1 / N ∧ ∨ ✕") asks the Bridge
+  for that session's hits, loads older pages until the message is there, marks the words and
+  outlines the current message. Back returns to the results with the query and filters kept.
+
 ### Phase 3: LATER — Production polish
 - Harden the existing persisted `~/.baton-bridge/synced.json` recovery path
 
@@ -487,6 +503,7 @@ App → Server → Bridge:  { action: "send_message", sessionId, text, device }
                         { action: "send_message", projectHash, runtime, text, device }  — new session
 App → Server → Bridge:  { action: "permission_reply", sessionId, requestId, decision, answerText?, device }
 App → Server → Bridge:  { action: "list_commands", projectHash, runtime, sessionId?, device, requestId }
+App → Server → Bridge:  { action: "session_search", requestId, query, role, device?, sessionId? }
 Bridge → Server → App:  { action: "send_message_result", ok, sessionId? }
 Bridge → Server → App:  { action: "command_catalog_ready", requestId, runtime, device, projectHash, revision, catalogRef? }
 Server → App:           { action: "messages", sessionId, messages }

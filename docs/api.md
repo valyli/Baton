@@ -730,6 +730,14 @@ Return a short-lived presigned **GET** URL so the browser `<video>` element stre
 
 ---
 
+### POST /api/bridge/session-lookup
+
+Session list rows (title, status) for search results: `{"sessions": [{"device", "project",
+"sessionId"}]}` (≤ 100) → `{"sessions": [<row with deviceName, projectHash>]}`; unknown ones are
+left out.
+
+---
+
 ### Office attachment previews (no server endpoint)
 
 Word, PowerPoint and Excel attachments (`.docx/.pptx/.xlsx`, legacy `.doc/.ppt/.xls`, and the same files opened from the project tree) are rendered in the browser with [@silurus/ooxml](https://www.npmjs.com/package/@silurus/ooxml) 0.89.0 — Rust/WASM parsers and a canvas renderer — loaded on demand from jsDelivr like PDF.js and Mermaid, so nothing is added to the app package and the server never converts files. The viewer reads the same presigned `previewUrl` from `GET /file-url/{key}`; project files are first uploaded through the existing `download` operation. Word uses the progressive scroll viewer (the first page appears before the whole document is laid out), slide decks the scroll viewer, both with the app's two-finger zoom; Excel keeps the library's sheet tabs and zoom bar. Legacy `.doc/.ppt/.xls` go through the experimental [@silurus/ooxml-legacy-office](https://www.npmjs.com/package/@silurus/ooxml-legacy-office) readers (pinned to the same version) into the same viewers; content they cannot represent (including encrypted files) is rejected and shows the download note. OpenDocument and Keynote files show the download note. Workbooks above the library's 250,000-cell limit report "too large to preview".
@@ -1212,6 +1220,28 @@ revision returns `notModified` without another catalog upload.
 6. Call app-server `skills/list` with the project cwd and `forceReload: true`. Skills are returned
    separately and retain Codex's resolved scope, enablement, and order.
 7. The app preserves Bridge command order. It never alphabetically resorts the Codex catalog.
+
+#### session_search
+
+Find which sessions something was said in: the user's messages and the AI's text replies, never
+tool calls or output (Claude Code and Codex).
+
+```json
+{ "action": "session_search", "requestId": "<uuid>", "query": "幂等键 retry", "role": "", "device": "Mac", "sessionId": "codex:<id>" }
+```
+
+- `query` ≤ 200 chars. Words separated by spaces must all be in one message; text without spaces
+  matches as a whole; case-insensitive substring. `role` is `""`, `user` or `assistant`.
+- `device` is optional; `sessionId` (requires `device`) lists that session's matching messages for
+  the session page find bar.
+- The server first answers `{dispatch:true, devices:[...]}` with the online Bridges it asked,
+  then each Bridge answers in list frames (`sequence`, `chunkCount`, `complete`) carrying
+  `sessions` (≤ 50, newest first: title, project, `lastActive`, `hitCount`, ≤ 3 `snippets`,
+  `deleted` when the transcript is gone) and `total`, or `hits` (`id`, `role`) for `sessionId`.
+  `indexing {pending, indexed}` means the index is still being built.
+- A Bridge that cannot be reached, or one connected without `search=1` (older than search), is
+  answered for at once with `{device, ok:false}` (`outdated:true` for the latter). An invalid
+  request gets `ok:false` without `device`.
 
 ---
 

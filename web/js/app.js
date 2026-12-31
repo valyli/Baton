@@ -101,6 +101,7 @@ function openGitStatusPage(options) {
       throw error;
     });
   }
+  window.deactivateSessionSearch?.();
   return _gitStatusModulePromise.then(function (module) {
     module.openGitStatus(options);
   });
@@ -527,7 +528,7 @@ function updateBreadcrumb() {
     parts.push('<span>' + esc(label) + '</span>');
   }
   var _addSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-  var _gearHtml = '<a href="setup.html" class="top-gear" title="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>';
+  var _gearHtml = '<button class="top-search" type="button" onclick="window.toggleSessionSearch&&toggleSessionSearch()" aria-label="Search sessions" title="Search sessions"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></button><a href="setup.html" class="top-gear" title="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>';
   var topRight = document.getElementById('top-right');
   topRight.classList.remove('syncing');
   topRight.classList.toggle('select-actions', state.selectMode);
@@ -577,7 +578,7 @@ function updateBreadcrumb() {
       + '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></button>';
     topRight.innerHTML = homeFilesButton + previewButton + homeTerminalButton
       + '<button class="new-session-btn" onclick="createNewProject()" title="New Project">' + _addSvg + '</button>';
-  } else if (!topRight.querySelector('.top-gear')) {
+  } else if (!topRight.querySelector('.top-search')) {
     topRight.innerHTML = _gearHtml;
   }
   updateWsStatusIndicator();
@@ -635,6 +636,7 @@ function openProjectTerminalPage() {
   const project = state.appState.project;
   const session = state.appState.session;
   if (!device || !project || session === '__new__') return;
+  window.deactivateSessionSearch?.();
   const opening = openProjectTerminal({ device, projectHash: project.hash, projectName: project.name });
   saveNav();
   saveTerminalView(state.appState);
@@ -1042,6 +1044,14 @@ function navigateUp() {
   var active = document.activeElement;
   if (active && typeof active.blur === 'function') active.blur();
 
+  // A session opened from search results goes back to the results.
+  var backToSearch = window.takeSessionSearchReturn?.() === true;
+  var moved = navigateUpPage();
+  if (moved && backToSearch) window.openSessionSearch({ restore: true });
+  return moved;
+}
+
+function navigateUpPage() {
   var previous = takePreviousNavigation();
   if (previous) {
     if (previous.session && previous.device && previous.project) {
@@ -1455,6 +1465,7 @@ async function loadDevices() {
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
+  window.deactivateSessionSearch?.();
   resetSessionThreads();
   deactivateList();
   var wasHome = !state.appState.device && !state.appState.project && !state.appState.session;
@@ -1500,6 +1511,13 @@ function refreshForegroundView() {
   if (document.getElementById('projectTerminalPage')) return Promise.resolve(false);
   if (_foregroundRefresh) return _foregroundRefresh;
   _foregroundRefresh = Promise.resolve().then(function () {
+    if (state.sessionSearchOpen) {
+      var searchJobs = [window.refreshSessionSearch?.()];
+      if (state.appState.session && typeof window.resumeSessionForeground === 'function') {
+        searchJobs.push(window.resumeSessionForeground());
+      }
+      return Promise.all(searchJobs);
+    }
     if (state.projectFilesOpen || state.gitStatusOpen) {
       var jobs = [state.projectFilesOpen ? window.refreshProjectFiles?.() : window.refreshGitStatus?.()];
       if (state.appState.session && typeof window.resumeSessionForeground === 'function') {
@@ -1569,6 +1587,7 @@ async function loadProjects(device) {
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
+  window.deactivateSessionSearch?.();
   resetSessionThreads();
   rememberActiveListScroll();
   document.body.classList.add('browse-view');
@@ -2261,6 +2280,7 @@ async function loadSessions(device, projectHash, projectName) {
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
+  window.deactivateSessionSearch?.();
   resetSessionThreads();
   rememberActiveListScroll();
   document.body.classList.add('browse-view');
@@ -2557,6 +2577,7 @@ function toggleNewSessionRuntime() {
 }
 
 async function startNewSession(projectHash) {
+  window.deactivateSessionSearch?.();
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
@@ -2639,6 +2660,7 @@ async function startNewSession(projectHash) {
 
 // ---- Messages ----
 async function loadMessages(sessionId, preview, options) {
+  window.deactivateSessionSearch?.({ rootSessionId: (options && options.rootSessionId) || sessionId });
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
@@ -3047,7 +3069,7 @@ document.addEventListener('click', function (e) {
 // Function bridges for inline HTML handlers + legacy IIFE consumers.
 // All shared state lives in state.js, not on window.
 Object.assign(window, {
-  osName, timeAgo, formatSize, esc,
+  osName, timeAgo, formatSize, esc, statusLabel, statusClass, displayDeviceName,
   showStats, navHref, updateBreadcrumb, toggleBreadcrumbExpand,
   openSessionRename, applySessionTitle,
   openPreviewPortPrompt,
