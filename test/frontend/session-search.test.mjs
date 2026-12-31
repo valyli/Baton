@@ -106,6 +106,27 @@ test('session search page and find bar', async context => {
       assert.equal(refused.error, 'Query is too long.');
     });
 
+    await context.test('a search made before ws.js has loaded is sent once it has', async () => {
+      const ready = window.wsSendReliable;
+      let loaded;
+      window.wsSendReliable = undefined;
+      const libs = new Promise(resolve => { loaded = resolve; });
+      window.loadViewerLibs = () => libs;
+      try {
+        const request = rpc.sendSessionSearch({ query: 'early' }, () => {});
+        const cancelled = rpc.sendSessionSearch({ query: 'gone' }, () => {});
+        rpc.cancelSessionSearch(cancelled);
+        window.wsSendReliable = ready;
+        loaded();
+        await waitFor(() => sent.at(-1)?.requestId === request.id, 'queued search');
+        assert.equal(sent.some(frame => frame.requestId === cancelled.id), false);
+        rpc.cancelSessionSearch(request);
+      } finally {
+        window.wsSendReliable = ready;
+        window.loadViewerLibs = async () => {};
+      }
+    });
+
     await context.test('tokens are matched case-insensitively, longest first, with regex characters escaped', () => {
       const pattern = rpc.tokenPattern('a.b  Retry retry');
       assert.equal('x RETRY a.b axb'.match(pattern).join(','), 'RETRY,a.b');

@@ -29,7 +29,10 @@ export function sendSessionSearch(payload, onUpdate) {
   };
   requests.set(request.id, request);
   request.timer = setTimeout(() => finish(request, true), REPLY_TIMEOUT_MS);
-  window.wsSendReliable({ action: 'session_search', requestId: request.id, ...payload });
+  const send = () => window.wsSendReliable({ action: 'session_search', requestId: request.id, ...payload });
+  // ws.js comes with the viewer libraries, which may still be loading right after a cold start.
+  if (window.wsSendReliable) send();
+  else void window.loadViewerLibs().then(() => { if (!request.done) send(); }, () => {});
   return request;
 }
 
