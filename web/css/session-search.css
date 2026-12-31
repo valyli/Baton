@@ -112,6 +112,7 @@ body.session-search-open .top-search { color: var(--accent); }
 .session-find-bar[hidden] { display: none; }
 .session-find-bar[aria-busy] .session-find-count { opacity: 0.7; }
 body.session-find-open .last-prompt-float { display: none; }
+body.session-find-open #content .messages::before { content: ''; display: block; height: var(--session-find-space, 0px); }
 body.edge-back-active .session-find-bar { visibility: hidden; }
 .session-find-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-find-count { flex: none; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }

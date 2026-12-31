@@ -85,6 +85,7 @@ function place() {
   bar.style.top = (layoutPixels(box.top) + 8) + 'px';
   bar.style.left = (layoutPixels(column.left) + padLeft) + 'px';
   bar.style.width = Math.max(0, layoutPixels(column.width) - padLeft - padRight) + 'px';
+  document.body.style.setProperty('--session-find-space', (layoutPixels(bar.getBoundingClientRect().height) + 8) + 'px');
 }
 
 function markNode(node) {
@@ -295,7 +296,10 @@ export function endSessionFind() {
   observer?.disconnect();
   window.removeEventListener('resize', schedule);
   if (bar) bar.hidden = true;
+  const content = document.getElementById('content');
+  const space = parseFloat(document.body.style.getPropertyValue('--session-find-space')) || 0;
   document.body.classList.remove('session-find-open');
+  if (content && content.scrollTop > space) content.scrollTop -= space;
   for (const root of document.querySelectorAll('[data-session-find]')) unmarkNode(root);
   for (const node of document.querySelectorAll('.session-find-current')) node.classList.remove('session-find-current');
 }
