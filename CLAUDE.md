@@ -181,10 +181,41 @@ Done:
   end; a Session opened from Home or a notification loads its project's first page.
 - The New Session view has a group chip: the choice is applied once the Bridge returns the new
   Session's id (`applyNewSessionGroup`); a new group name is created only then. Not remembered.
+- Follow up flag: the session title row has Flag (before Group) with an optional one-line note
+  (≤200 chars; op `flag` with `note`, `unflag`; ≤100 flagged per project). Marks `f` (first flag time, kept on edits) and `n`.
+  Flagged rows show a purple flag (`--flag`) and the note in the list, and the breadcrumb title gets the same
+  flag (still visible when a long title hides the buttons); narrow screens keep the "Follow up" label. Flagged Sessions never
+  auto-archive (an explicit archive keeps the flag). Home's "Follow up (N)" section, between
+  Active Sessions and Recent Projects, lists up to 50 across projects and devices (newest flag
+  first, `flaggedSessions` on active-sessions, one BatchGetItem); ✓ removes the flag, and a refresh already
+  in flight cannot bring that row back (same flag time). Synced across devices.
+- Last message float (`web/js/last-prompt.js`): on the root session page (not subagent threads), a float
+  under the breadcrumb shows the user's last message while it is off screen (hidden once min(40 px, its
+  height) shows; a still-hidden pending send does not count); tapping scrolls there and highlights it.
+  With no user message in the loaded pages it reads up to 5 older pages without touching message state
+  (user rows rendered one at a time into a `<template>`, so no images load), once per session and oldest
+  loaded page; a failed read retries after 30 s. The tap loads older pages (up to 10, waiting for a load
+  already in flight) until it is there. Positions are not recomputed during the edge-back swipe.
 - Org data lives in its own `ORG#` item because Bridge sync replaces SESS# rows whole. The GET
-  returns `pinnedSessions` (rows of grouped / unarchived Sessions) so they show before their
+  returns `pinnedSessions` (rows of grouped / unarchived / flagged Sessions) so they show before their
   page loads; while Archived is collapsed, preloading stops once pages are past the cutoff.
 - Code: `server/src/session_org.py`, `web/js/session-org.js`, `web/js/components/session-org-modal.js`.
+
+### Session Search: COMPLETE
+- Home magnifier (left of the gear) or Ctrl+K / ⌘K opens a page that finds which sessions something
+  was said in: the user's messages and the AI's text replies, never tool calls or output, in Claude
+  Code and Codex sessions on every online device. Words separated by spaces must all be in one
+  message; text without spaces matches whole. Chips All / Said by me / Said by AI and a device
+  picker; ≤ 50 sessions newest first, ≤ 3 highlighted snippets each.
+- Each Bridge keeps its own index under `~/.baton-bridge/search-index` (`session-search-index.mjs`,
+  in a worker that stops after 10 idle minutes): a manifest plus one shard of dialogue text per
+  session, read incrementally from the transcript's byte offset (Codex rollouts are re-read whole,
+  large ones at most every 30 s, over 96 MB left out). A deleted transcript stays searchable,
+  marked deleted, for 90 days. Nothing is indexed in the cloud; the server only forwards the
+  `session_search` action (`server/src/project/search_ws.py`) to Bridges connected with `search=1`.
+- Opening a result loads the session and its find bar ("Search: X 1 / N ∧ ∨ ✕") asks the Bridge
+  for that session's hits, loads older pages until the message is there, marks the words and
+  outlines the current message. Back returns to the results with the query and filters kept.
 
 ### Phase 3: LATER — Production polish
 - Harden the existing persisted `~/.baton-bridge/synced.json` recovery path
@@ -416,7 +447,7 @@ BridgeSessions   PK: accountId (SHA256(apiKey)[:16])
         runtime, nativeSessionId, modelProvider, clientSource, cliVersion,
         isAgent, agentName, agentDetail
   SK: ORG#<device>#<projectHash>            entityType=session-org — app-only groups + archive marks
-      → groups [{id,name,color}], marks {sid: {g, a, u, r}}, rev (optimistic writes; Bridge never touches it)
+      → groups [{id,name,color}], marks {sid: {g, a, u, r, f, n}}, rev (optimistic writes; Bridge never touches it)
   SK: PREF#session-org                      entityType=preference — autoArchiveDays, unreadSince
   GSI accountId-activeStatus-index (sparse, ProjectionType ALL):
       activeStatus = "running" | "needs_input"      (active sessions)
@@ -460,7 +491,7 @@ GET  /auth/install?t=…                      — install script for a token (pu
 POST /api/bridge/delete-device              — remove a device and make its Bridge uninstall itself
 GET  /api/version                           — app and Bridge release versions
 GET  /api/bridge/session-org?device&project  — Session groups + archive marks (+ pinned rows)
-POST /api/bridge/session-org                 — archive/unarchive/move/ungroup/create|rename|delete_group/set_color/move_group/seen
+POST /api/bridge/session-org                 — archive/unarchive/move/ungroup/create|rename|delete_group/set_color/move_group/seen/flag/unflag
 GET/POST /api/bridge/session-org-settings    — autoArchiveDays (0/1/2/7/14, default 14)
 ```
 
@@ -472,6 +503,7 @@ App → Server → Bridge:  { action: "send_message", sessionId, text, device }
                         { action: "send_message", projectHash, runtime, text, device }  — new session
 App → Server → Bridge:  { action: "permission_reply", sessionId, requestId, decision, answerText?, device }
 App → Server → Bridge:  { action: "list_commands", projectHash, runtime, sessionId?, device, requestId }
+App → Server → Bridge:  { action: "session_search", requestId, query, role, device?, sessionId? }
 Bridge → Server → App:  { action: "send_message_result", ok, sessionId? }
 Bridge → Server → App:  { action: "command_catalog_ready", requestId, runtime, device, projectHash, revision, catalogRef? }
 Server → App:           { action: "messages", sessionId, messages }

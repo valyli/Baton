@@ -341,6 +341,11 @@ each with up to 5 Sessions, computed from the same query results.
 from a freshly queried recent 100-Session window. It does not read additional history or
 query individual projects.
 
+`flaggedSessions` lists Sessions flagged to follow up (session-org op `flag`) across every
+project and device, newest flag first, at most 50. Each row carries `flaggedAt` (ms) and
+`flagNote` (may be empty) and the same `unread` flag as other rows; a `running` row whose
+Bridge is offline is shown as `completed`.
+
 ```json
 {
   "sessions": [
@@ -355,6 +360,19 @@ query individual projects.
     }
   ],
   "recentSessions": [],
+  "flaggedSessions": [
+    {
+      "sessionId": "claude-1234",
+      "status": "completed",
+      "deviceName": "MacBook-Pro",
+      "projectHash": "-Users-user-project",
+      "projectName": "project",
+      "preview": "Fix the login flow",
+      "lastActive": "2026-08-09T07:00:00.000Z",
+      "flaggedAt": 1786258800000,
+      "flagNote": "Reply after CI"
+    }
+  ],
   "hasMoreProjects": false,
   "recentProjects": [
     {
@@ -709,6 +727,14 @@ Return a short-lived presigned **GET** URL so the browser `<video>` element stre
 **Notes**:
 - Response carries **`Cache-Control: no-store`** — critical. CloudFront's default GET cache is 1 day, but the presigned URL expires in 1h; without `no-store` the CDN would serve a stale/expired signature (→ S3 `403 Request has expired`). Content-addressed endpoints (`/file`, `/image`) are safe to cache; only this signature-returning endpoint must not be.
 - App caches the returned URL in memory (`state.videoUrlCache`) for ~50 min (10 min safety margin under the 1h expiry) so re-opening the same video skips the round-trip. This front-end cache is separate from and complementary to the CDN `no-store`.
+
+---
+
+### POST /api/bridge/session-lookup
+
+Session list rows (title, status) for search results: `{"sessions": [{"device", "project",
+"sessionId"}]}` (≤ 100) → `{"sessions": [<row with deviceName, projectHash>]}`; unknown ones are
+left out.
 
 ---
 
@@ -1194,6 +1220,28 @@ revision returns `notModified` without another catalog upload.
 6. Call app-server `skills/list` with the project cwd and `forceReload: true`. Skills are returned
    separately and retain Codex's resolved scope, enablement, and order.
 7. The app preserves Bridge command order. It never alphabetically resorts the Codex catalog.
+
+#### session_search
+
+Find which sessions something was said in: the user's messages and the AI's text replies, never
+tool calls or output (Claude Code and Codex).
+
+```json
+{ "action": "session_search", "requestId": "<uuid>", "query": "幂等键 retry", "role": "", "device": "Mac", "sessionId": "codex:<id>" }
+```
+
+- `query` ≤ 200 chars. Words separated by spaces must all be in one message; text without spaces
+  matches as a whole; case-insensitive substring. `role` is `""`, `user` or `assistant`.
+- `device` is optional; `sessionId` (requires `device`) lists that session's matching messages for
+  the session page find bar.
+- The server first answers `{dispatch:true, devices:[...]}` with the online Bridges it asked,
+  then each Bridge answers in list frames (`sequence`, `chunkCount`, `complete`) carrying
+  `sessions` (≤ 50, newest first: title, project, `lastActive`, `hitCount`, ≤ 3 `snippets`,
+  `deleted` when the transcript is gone) and `total`, or `hits` (`id`, `role`) for `sessionId`.
+  `indexing {pending, indexed}` means the index is still being built.
+- A Bridge that cannot be reached, or one connected without `search=1` (older than search), is
+  answered for at once with `{device, ok:false}` (`outdated:true` for the latter). An invalid
+  request gets `ok:false` without `device`.
 
 ---
 

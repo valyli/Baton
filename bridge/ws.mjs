@@ -74,6 +74,7 @@ import { RealtimeSender } from './realtime-direct.mjs';
 import { handleSessionRename, renameNativeSession } from './session-rename.mjs';
 import { createProjectDirectory } from './project-path.mjs';
 import { handleToolDetails } from './tool-details.mjs';
+import { handleSessionSearch } from './session-search.mjs';
 
 let _ws = null;
 let _checkUpdate = null;
@@ -731,7 +732,7 @@ function connect() {
     + `&device=${encodeURIComponent(_config.deviceName)}`
     + (_config.bridgeId ? `&bridgeId=${encodeURIComponent(_config.bridgeId)}` : '')
     + `&version=${encodeURIComponent(BRIDGE_VERSION)}`
-    + '&terminal=2&terminalStartup=1&preview=1';
+    + '&terminal=2&terminalStartup=1&preview=1&search=1';
   console.log(`[ws] connecting to ${wsUrl}...`);
 
   // Use the system resolver (default). A custom dns.resolve4 lookup was tried
@@ -885,6 +886,9 @@ async function handleMessage(msg) {
       });
       break;
     }
+    case 'session_search':
+      await handleSessionSearch(msg, { send: wsSend });
+      break;
     case 'send_message':
       if (_clientTurnAcks.has(msg.turnId)) {
         wsSend({

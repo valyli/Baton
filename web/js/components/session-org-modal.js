@@ -180,3 +180,28 @@ export function openGroupMenu({ group, count, position, onRename, onDelete, onCo
     requestAnimationFrame(reveal);
   });
 }
+
+const MAX_FLAG_NOTE = 200;
+
+// Follow up flag on the open Session: an optional one-line note; Remove shows once it is flagged.
+export function openFlagEditor({ flagged, note, onSave, onRemove }) {
+  const body = '<p class="org-flag-hint">Flagged sessions stay on Home under Follow up until you mark them done.</p>'
+    + '<form class="org-flag-form"><input class="modal-input" type="text" maxlength="' + MAX_FLAG_NOTE + '"'
+    + ' autocomplete="off" placeholder="What to come back for (optional)" aria-label="Follow up note"'
+    + ' value="' + escapeHtml(note || '') + '">'
+    + '<button type="submit" class="modal-btn confirm">' + (flagged ? 'Save' : 'Flag') + '</button></form>'
+    + (flagged ? '<button type="button" class="modal-btn cancel org-unflag">Remove flag</button>' : '');
+  openModal('sessionFlagEditor', flagged ? 'Follow up' : 'Flag to follow up', body, (overlay, run) => {
+    const input = overlay.querySelector('.org-flag-form input');
+    const save = overlay.querySelector('.org-flag-form .confirm');
+    const sync = () => { save.disabled = /[\x00-\x1f\x7f]/.test(input.value.replace(/\s+/g, ' ')); };
+    input.addEventListener('input', sync);
+    overlay.querySelector('.org-flag-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (save.disabled) return;
+      run(save, 'Saving', () => onSave(input.value.replace(/\s+/g, ' ').trim()));
+    });
+    const remove = overlay.querySelector('.org-unflag');
+    if (remove) remove.addEventListener('click', () => run(remove, 'Removing', onRemove));
+  });
+}

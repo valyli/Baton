@@ -44,6 +44,7 @@ function ensurePage() {
 
 export function openProjectFilesPage(options) {
   options = options || {};
+  window.deactivateSessionSearch?.();
   ensurePage();
   if (page.hidden) returnFocus = document.activeElement;
   onBack = options.onBack;

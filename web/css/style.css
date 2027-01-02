@@ -642,8 +642,8 @@ html[data-theme="light"] .d2h-info { background-color: var(--surface-info); }
 .session-meta-button svg { flex: 0 0 auto; }
 .session-meta-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-style: normal; line-height: 1; }
 @media (max-width: 520px) {
-  .session-meta-button:not(.has-group) { padding: 0; }
-  .session-meta-button:not(.has-group) .session-meta-label { display: none; }
+  .session-meta-button:not(.has-group):not(.has-flag) { padding: 0; }
+  .session-meta-button:not(.has-group):not(.has-flag) .session-meta-label { display: none; }
 }
 .session-item .session-rename-button { display: none; flex-shrink: 0; }
 .list.select-mode .session-item .session-rename-button { display: inline-flex; }

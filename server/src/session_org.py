@@ -1,10 +1,12 @@
 """
 Session groups and archive marks. App-only metadata kept beside the SESS# rows,
 because bridge sync replaces those rows whole.
-  ORG#<device>#<projectHash>  {groups: [{id, name, color}], marks: {sid: {g, a, u, r}}, rev}
+  ORG#<device>#<projectHash>  {groups: [{id, name, color}], marks: {sid: {g, a, u, r, f, n}}, rev}
   PREF#session-org            {autoArchiveDays, unreadSince}
-Mark fields: g = group id, a = archived at (ms), u = unarchived at (ms), r = last seen (ms).
+Mark fields: g = group id, a = archived at (ms), u = unarchived at (ms), r = last seen (ms),
+f = flagged for follow-up at (ms), n = follow-up note.
 A finished Session is unread while its lastActive is newer than r and unreadSince.
+A flag stays until it is removed; flagged Sessions never auto-archive.
 """
 
 from fastapi import APIRouter, HTTPException, Request, Query
@@ -37,7 +39,7 @@ DAY_MS = 86_400_000
 UNARCHIVE_TTL_MS = max(AUTO_ARCHIVE_CHOICES) * DAY_MS
 WRITE_RETRIES = 5
 OPS = ("archive", "unarchive", "move", "ungroup", "create_group", "rename_group", "delete_group",
-       "set_color", "move_group", "seen")
+       "set_color", "move_group", "seen", "flag", "unflag")
 # No orange (unread dot) or yellow (Needs input).
 GROUP_COLORS = ("blue", "green", "purple", "pink", "cyan", "red", "gray")
 UNREAD_WINDOW_MS = 14 * DAY_MS
@@ -45,6 +47,11 @@ UNREAD_WINDOW_MS = 14 * DAY_MS
 UNREAD_GRACE_MS = 3_000
 MAX_SEEN_IDS = 20
 MAX_SEEN_AHEAD_MS = 3_600_000
+MAX_FLAG_NOTE = 200
+# Keeps notes from crowding the ORG# item (DynamoDB items stop at 400 KB).
+MAX_PROJECT_FLAGS = 100
+# Home lists at most this many flagged Sessions, newest flag first.
+MAX_HOME_FLAGS = 50
 
 
 def org_sk(device, project):
@@ -73,6 +80,14 @@ def _clean_name(name):
     return name
 
 
+def _clean_note(note):
+    """One line, no control characters; empty means no note."""
+    note = re.sub(r"\s+", " ", note or "").strip()
+    if len(note) > MAX_FLAG_NOTE or re.search(r"[\x00-\x1f\x7f]", note):
+        raise HTTPException(status_code=400, detail="Invalid note")
+    return note
+
+
 def default_color(group_id):
     """Colour of a group that never had one; web/js/session-org.js uses the same hash."""
     return GROUP_COLORS[sum(ord(c) for c in group_id) % len(GROUP_COLORS)]
@@ -93,7 +108,8 @@ def _with_colors(groups):
     return result
 
 
-def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None, color="", offset=0, last_active=None):
+def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None, color="", offset=0, last_active=None,
+             note=""):
     """Return (new_org, created_group_id). Pure: org is {groups, marks}.
     last_active ({sid: ms}) is only used by "seen"."""
     now_ms = _now_ms() if now_ms is None else now_ms
@@ -165,6 +181,20 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None, color="
             seen = max(now_ms, min((last_active or {}).get(sid, 0), now_ms + MAX_SEEN_AHEAD_MS))
             if marks.get(sid, {}).get("r", 0) < seen:
                 marks.setdefault(sid, {})["r"] = seen
+    elif op == "flag":
+        clean = _clean_note(note)
+        for sid in ids:
+            mark = marks.setdefault(sid, {})
+            mark.setdefault("f", now_ms)
+            if clean:
+                mark["n"] = clean
+            else:
+                mark.pop("n", None)
+    elif op == "unflag":
+        for sid in ids:
+            if sid in marks:
+                marks[sid].pop("f", None)
+                marks[sid].pop("n", None)
     elif op == "delete_group":
         need_group(group_id)
         groups = [g for g in groups if g["id"] != group_id]
@@ -182,6 +212,8 @@ def apply_op(org, op, session_ids=(), group_id="", name="", now_ms=None, color="
     marks = {sid: m for sid, m in marks.items() if m}
     if len(marks) > MAX_MARKS:
         raise HTTPException(status_code=400, detail="Too many marked sessions")
+    if op == "flag" and sum(1 for m in marks.values() if m.get("f")) > MAX_PROJECT_FLAGS:
+        raise HTTPException(status_code=400, detail="Too many flagged sessions")
     return {"groups": groups, "marks": marks}, created
 
 
@@ -242,10 +274,15 @@ def read_auto_archive_days(table, account_id):
 
 
 def _session_rows(table, account_id, device, project, sids, projection, names):
+    return _rows_by_sk(table, account_id, [f"SESS#{device}#{project}#{sid}" for sid in sids], projection, names,
+                       f"{device}/{project}")
+
+
+def _rows_by_sk(table, account_id, sks, projection, names, label):
     rows = []
     client = table.meta.client
-    for start in range(0, len(sids), 100):
-        keys = [{"accountId": account_id, "sk": f"SESS#{device}#{project}#{sid}"} for sid in sids[start:start + 100]]
+    for start in range(0, len(sks), 100):
+        keys = [{"accountId": account_id, "sk": sk} for sk in sks[start:start + 100]]
         request = {table.name: {"Keys": keys, "ProjectionExpression": projection}}
         if names:
             request[table.name]["ExpressionAttributeNames"] = names
@@ -258,14 +295,14 @@ def _session_rows(table, account_id, device, project, sids, projection, names):
             if not request:
                 break
         if request:
-            print(f"[session-org] session rows incomplete for {device}/{project}")
+            print(f"[session-org] session rows incomplete for {label}")
     return rows
 
 
 def _pinned_rows(table, account_id, device, project, marks, days):
-    """List rows for grouped and recently unarchived sessions, so they show regardless of paging."""
+    """List rows for grouped, flagged and recently unarchived sessions, so they show regardless of paging."""
     cutoff = _now_ms() - days * DAY_MS
-    sids = [sid for sid, m in marks.items() if m.get("g") or (days and m.get("u", 0) > cutoff)]
+    sids = [sid for sid, m in marks.items() if m.get("g") or m.get("f") or (days and m.get("u", 0) > cutoff)]
     rows = _session_rows(table, account_id, device, project, sids,
                          bridge_read.LEGACY_SESSION_LIST_PROJECTION, bridge_read.LEGACY_SESSION_LIST_ATTRIBUTE_NAMES)
     detached = bridge_read.show_detached(account_id, device, rows)
@@ -307,6 +344,7 @@ class SessionOrgRequest(BaseModel):
     name: str = ""
     color: str = ""
     offset: int = 0
+    note: str = ""
 
 
 def _write(table, account_id, device, project, mutate):
@@ -337,7 +375,8 @@ def _write(table, account_id, device, project, mutate):
     raise HTTPException(status_code=409, detail="Busy, retry")
 
 
-def write_org(table, account_id, device, project, op, session_ids=(), group_id="", name="", color="", offset=0):
+def write_org(table, account_id, device, project, op, session_ids=(), group_id="", name="", color="", offset=0,
+              note=""):
     if op not in OPS:
         raise HTTPException(status_code=400, detail="Unknown operation")
     last_active = None
@@ -347,7 +386,7 @@ def write_org(table, account_id, device, project, op, session_ids=(), group_id="
         last_active = _last_active(table, account_id, device, project, list(dict.fromkeys(session_ids)))
     return _write(table, account_id, device, project,
                   lambda org: apply_op(org, op, session_ids, group_id, name,
-                                       color=color, offset=offset, last_active=last_active))
+                                       color=color, offset=offset, last_active=last_active, note=note))
 
 
 def forget_sessions(table, account_id, device, session_ids_by_project):
@@ -370,7 +409,7 @@ async def post_session_org(req: SessionOrgRequest, request: Request):
     table, _ = bridge_read._tables()
     account_id = bridge_read._account_id(request)
     org, created = write_org(table, account_id, req.device, req.project, req.op,
-                             req.sessionIds, req.groupId, req.name, req.color, req.offset)
+                             req.sessionIds, req.groupId, req.name, req.color, req.offset, req.note)
     payload = _payload(table, account_id, req.device, req.project, org)
     if created:
         payload["createdGroupId"] = created
@@ -413,6 +452,21 @@ def session_marks(table, account_id):
         for sid, mark in (item.get("marks") or {}).items():
             result[(item.get("deviceName", ""), item.get("projectHash", ""), sid)] = mark
     return result
+
+
+def flagged_rows(table, account_id, marks_by_key, projection, names):
+    """[(row, mark)] of flagged root Sessions that still exist, newest flag first."""
+    flagged = sorted(((key, m) for key, m in marks_by_key.items() if m.get("f")),
+                     key=lambda pair: pair[1]["f"], reverse=True)[:100]
+    rows = _rows_by_sk(table, account_id, [f"SESS#{d}#{p}#{sid}" for (d, p, sid), _ in flagged], projection, names,
+                       "flagged sessions")
+    result = []
+    for row in rows:
+        mark = marks_by_key.get((row.get("deviceName", ""), row.get("projectHash", ""), row.get("sessionId", "")))
+        if mark and mark.get("f") and not row.get("parentSessionId"):
+            result.append((row, mark))
+    result.sort(key=lambda pair: pair[1]["f"], reverse=True)
+    return result[:MAX_HOME_FLAGS]
 
 
 def mark_unread(sessions, marks_by_key, unread_since):

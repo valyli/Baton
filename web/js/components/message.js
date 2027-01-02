@@ -23,6 +23,30 @@ import { copyButtonHtml } from '../copy.js';
     + 'Use this to build on the work that has already been done and avoid duplicating work. '
     + 'Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:';
 
+  // Claude Code writes its compaction summary back as a user message. Older
+  // bridges uploaded it without the isCompactSummary flag, so match the text.
+  const CLAUDE_COMPACTION_PREFIX = 'This session is being continued from a previous conversation that ran out of context.';
+
+  window.isClaudeCompactSummaryMsg = function (msg) {
+    return msg?.type === 'user' && userText(msg).trimStart().startsWith(CLAUDE_COMPACTION_PREFIX);
+  };
+
+  // User-role text the user didn't type: compaction summaries, background-task
+  // events, hook nudges, coordinator / cross-session messages, skill expansions.
+  const INJECTED_USER_TEXT = [
+    CLAUDE_COMPACTION_PREFIX,
+    '[SYSTEM NOTIFICATION - NOT USER INPUT]',
+    '[handback-send-enforce]',
+    'The coordinator sent a message while you were working:',
+    '<cross-session-message ',
+    'Base directory for this skill:',
+  ];
+
+  window.isInjectedUserText = function (text) {
+    const t = String(text || '').trimStart();
+    return INJECTED_USER_TEXT.some(prefix => t.startsWith(prefix));
+  };
+
   // Interrupt text mapping (same as Claude Code)
   const INTERRUPT_MAP = {
     '[Request interrupted by user]': 'Interrupted',

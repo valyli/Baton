@@ -45,13 +45,14 @@ import {
   orgNow,
   peekSessionOrg,
   seenLocally,
+  sessionFlag,
   sessionPlacement,
   sessionSections,
   setSectionOpen,
   shouldPausePreload,
   updateSessionOrg,
 } from './session-org.js';
-import { openGroupMenu, openGroupPicker } from './components/session-org-modal.js';
+import { openFlagEditor, openGroupMenu, openGroupPicker } from './components/session-org-modal.js';
 import { parsePreviewTarget } from './preview-link.js';
 import { openExternalLink, previewNativeAvailable } from './native-shell.js';
 import { FOLDER_ICON_SVG, GIT_BRANCH_ICON_SVG, TERMINAL_ICON_SVG } from './components/icons.js';
@@ -100,6 +101,7 @@ function openGitStatusPage(options) {
       throw error;
     });
   }
+  window.deactivateSessionSearch?.();
   return _gitStatusModulePromise.then(function (module) {
     module.openGitStatus(options);
   });
@@ -185,11 +187,23 @@ function currentSessionGroup() {
   return (groupId && org.groups.find(function (g) { return g.id === groupId; })) || null;
 }
 
-// Group shows the Session's group name; narrow screens drop the "Group" / "Archive" labels.
+function currentSessionFlag() {
+  var app = state.appState;
+  return app.project ? sessionFlag(peekSessionOrg(app.device, app.project.hash), app.session) : null;
+}
+
+// Group shows the Session's group name; narrow screens drop the "Flag" / "Group" / "Archive" labels
+// but keep "Follow up" and a group name.
 function sessionOrgButtons() {
   var group = currentSessionGroup();
   var groupTitle = group ? 'Group: ' + group.name : 'Add to group';
-  return '<button class="session-meta-button session-group-button' + (group ? ' has-group' : '') + '" type="button"'
+  var flag = currentSessionFlag();
+  var flagTitle = flag ? 'Follow up' + (flag.note ? ': ' + flag.note : '') : 'Flag to follow up later';
+  return '<button class="session-meta-button session-flag-button' + (flag ? ' has-flag' : '') + '" type="button"'
+    + ' title="' + esc(flagTitle) + '" aria-label="' + esc(flagTitle) + '" aria-pressed="' + !!flag + '"'
+    + ' onclick="event.stopPropagation();openCurrentSessionFlag()">' + FLAG_ICON_SVG
+    + '<i class="session-meta-label">' + (flag ? 'Follow up' : 'Flag') + '</i></button>'
+    + '<button class="session-meta-button session-group-button' + (group ? ' has-group' : '') + '" type="button"'
     + (group ? ' data-group-color="' + groupColor(group) + '"' : '')
     + ' title="' + esc(groupTitle) + '" aria-label="' + esc(groupTitle) + '"'
     + ' onclick="event.stopPropagation();openCurrentSessionGroupPicker()">' + GROUP_ICON_SVG
@@ -514,7 +528,7 @@ function updateBreadcrumb() {
     parts.push('<span>' + esc(label) + '</span>');
   }
   var _addSvg = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
-  var _gearHtml = '<a href="setup.html" class="top-gear" title="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>';
+  var _gearHtml = '<button class="top-search" type="button" onclick="window.toggleSessionSearch&&toggleSessionSearch()" aria-label="Search sessions" title="Search sessions"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></button><a href="setup.html" class="top-gear" title="Settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></a>';
   var topRight = document.getElementById('top-right');
   topRight.classList.remove('syncing');
   topRight.classList.toggle('select-actions', state.selectMode);
@@ -564,7 +578,7 @@ function updateBreadcrumb() {
       + '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg></button>';
     topRight.innerHTML = homeFilesButton + previewButton + homeTerminalButton
       + '<button class="new-session-btn" onclick="createNewProject()" title="New Project">' + _addSvg + '</button>';
-  } else if (!topRight.querySelector('.top-gear')) {
+  } else if (!topRight.querySelector('.top-search')) {
     topRight.innerHTML = _gearHtml;
   }
   updateWsStatusIndicator();
@@ -580,7 +594,11 @@ function updateBreadcrumb() {
         state.appState.runtime,
       ) + '...'));
     var agentMark = state.appState.isAgent ? '<span class="badge agent">Agent</span>' : '';
-    titleHtml = '<span class="breadcrumb-sep">/</span><span class="breadcrumb-title">' + titleText + '</span>';
+    // The flag stays in sight when a long title hides the title-row buttons.
+    var flag = state.appState.session !== '__new__' && currentSessionFlag();
+    var flagMark = flag ? '<i class="session-flag breadcrumb-flag" role="img" aria-label="Follow up" title="'
+      + esc(flag.note || 'Flagged to follow up') + '">' + FLAG_ICON_SVG + '</i>' : '';
+    titleHtml = '<span class="breadcrumb-sep">/</span>' + flagMark + '<span class="breadcrumb-title">' + titleText + '</span>';
     if (state.appState.session !== '__new__') {
       titleMeta = '<div class="session-title-meta">' + sessionRuntimeControl() + agentMark
         + sessionRenameButton() + sessionOrgButtons() + '</div>';
@@ -618,6 +636,7 @@ function openProjectTerminalPage() {
   const project = state.appState.project;
   const session = state.appState.session;
   if (!device || !project || session === '__new__') return;
+  window.deactivateSessionSearch?.();
   const opening = openProjectTerminal({ device, projectHash: project.hash, projectName: project.name });
   saveNav();
   saveTerminalView(state.appState);
@@ -1025,6 +1044,14 @@ function navigateUp() {
   var active = document.activeElement;
   if (active && typeof active.blur === 'function') active.blur();
 
+  // A session opened from search results goes back to the results.
+  var backToSearch = window.takeSessionSearchReturn?.() === true;
+  var moved = navigateUpPage();
+  if (moved && backToSearch) window.openSessionSearch({ restore: true });
+  return moved;
+}
+
+function navigateUpPage() {
   var previous = takePreviousNavigation();
   if (previous) {
     if (previous.session && previous.device && previous.project) {
@@ -1438,6 +1465,7 @@ async function loadDevices() {
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
+  window.deactivateSessionSearch?.();
   resetSessionThreads();
   deactivateList();
   var wasHome = !state.appState.device && !state.appState.project && !state.appState.session;
@@ -1483,6 +1511,13 @@ function refreshForegroundView() {
   if (document.getElementById('projectTerminalPage')) return Promise.resolve(false);
   if (_foregroundRefresh) return _foregroundRefresh;
   _foregroundRefresh = Promise.resolve().then(function () {
+    if (state.sessionSearchOpen) {
+      var searchJobs = [window.refreshSessionSearch?.()];
+      if (state.appState.session && typeof window.resumeSessionForeground === 'function') {
+        searchJobs.push(window.resumeSessionForeground());
+      }
+      return Promise.all(searchJobs);
+    }
     if (state.projectFilesOpen || state.gitStatusOpen) {
       var jobs = [state.projectFilesOpen ? window.refreshProjectFiles?.() : window.refreshGitStatus?.()];
       if (state.appState.session && typeof window.resumeSessionForeground === 'function') {
@@ -1552,6 +1587,7 @@ async function loadProjects(device) {
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
+  window.deactivateSessionSearch?.();
   resetSessionThreads();
   rememberActiveListScroll();
   document.body.classList.add('browse-view');
@@ -1580,7 +1616,9 @@ function sessionsHtml(device, projectHash, data, sel) {
   var now = orgNow(org);
   var sections = org ? sessionSections(org, data.sessions, now) : null;
   var item = function (s, color) {
-    return sessionItemHtml(device, projectHash, s, sel, '', { color: color, unread: isUnread(org, s, now) });
+    return sessionItemHtml(device, projectHash, s, sel, '', {
+      color: color, unread: isUnread(org, s, now), flag: sessionFlag(org, s.sessionId),
+    });
   };
   var items = function (list, color) { return list.map(function (s) { return item(s, color); }).join(''); };
   if (!sections || (!sections.groups.length && !sections.archived.length)) {
@@ -1607,7 +1645,7 @@ function sessionsHtml(device, projectHash, data, sel) {
   html += orgHeadHtml('archived', 'Archived', sections.archived.length + more, open('archived'), false);
   if (open('archived')) {
     html += sections.archived.map(function (s) {
-      return sessionItemHtml(device, projectHash, s, sel, 'archived');
+      return sessionItemHtml(device, projectHash, s, sel, 'archived', { flag: sessionFlag(org, s.sessionId) });
     }).join('');
   }
   return '<div class="list sectioned' + (sel ? ' select-mode' : '') + '">' + html + '</div>';
@@ -1618,6 +1656,9 @@ var GROUP_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none
 var ARCHIVE_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
   + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/>'
   + '<path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg>';
+var FLAG_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
+  + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="flag-cloth" d="M5 15s1-1 4-1 5 2 8 2 3-1 3-1V3s-1 1-3 1-5-2-8-2-4 1-4 1z"/>'
+  + '<path d="M5 22V15"/></svg>';
 var UNARCHIVE_ICON_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
   + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/>'
   + '<path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="m9 15 3-3 3 3"/><path d="M12 12v6"/></svg>';
@@ -1637,7 +1678,8 @@ function orgHeadHtml(key, name, count, open, menu, color) {
     + '</div>';
 }
 
-// `mark`: { color } of the Session's group, { unread } when it finished and has not been opened since.
+// `mark`: { color } of the Session's group, { unread } when it finished and has not been opened since,
+// { flag } when it is flagged to follow up (session-org.js sessionFlag).
 function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
     mark = mark || {};
     var sessionHref = '#/' + encodeURIComponent(device) + '/' + encodeURIComponent(projectHash) + '/' + s.sessionId;
@@ -1676,11 +1718,15 @@ function sessionItemHtml(device, projectHash, s, sel, archived, mark) {
       : '<span class="session-secondary-static">' + metadata + '</span>';
     // Nav onclick always baked; in select mode the capture click handler intercepts + toggles.
     var onclick = 'if(window.getSelection().toString())return false;openSession(this);return false;';
-    return '<a class="item session-item' + (mark.unread ? ' unread' : '') + '" data-id="' + esc(s.sessionId) + '" href="' + sessionHref + '" data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-runtime="' + runtime + '" data-isagent="' + (s.isAgent ? 'true' : '') + '"' + (archived ? ' data-archived="1"' : '') + (mark.color ? ' data-group-color="' + mark.color + '"' : '') + ' onclick="' + onclick + '">'
+    var flagIcon = mark.flag ? '<i class="session-flag" role="img" aria-label="Follow up" title="'
+      + esc(mark.flag.note || 'Flagged to follow up') + '">' + FLAG_ICON_SVG + '</i>' : '';
+    var flagNote = mark.flag && mark.flag.note ? '<div class="session-flag-note">' + esc(mark.flag.note) + '</div>' : '';
+    return '<a class="item session-item' + (mark.unread ? ' unread' : '') + (mark.flag ? ' flagged' : '') + '" data-id="' + esc(s.sessionId) + '" href="' + sessionHref + '" data-sid="' + esc(s.sessionId) + '" data-preview="' + esc(s.preview || '') + '" data-runtime="' + runtime + '" data-isagent="' + (s.isAgent ? 'true' : '') + '"' + (archived ? ' data-archived="1"' : '') + (mark.color ? ' data-group-color="' + mark.color + '"' : '') + ' onclick="' + onclick + '">'
       + (sel ? selectBox(s.sessionId) : '')
-      + '<div class="item-main"><div class="item-top">' + (mark.unread ? UNREAD_DOT_HTML : '') + '<span class="title">' + esc(title) + '</span>'
+      + '<div class="item-main"><div class="item-top">' + (mark.unread ? UNREAD_DOT_HTML : '') + flagIcon + '<span class="title">' + esc(title) + '</span>'
       + sessionRenameButton()
       + '<span class="session-badges">' + agentBadge + childAgentsBadge + detachedBadge + statusBadge + runtimeIcon(s.sessionId, runtime) + '</span></div>'
+      + flagNote
       + '<div class="item-bottom session-item-bottom"><span class="session-secondary-slot">' + secondary + '</span>'
       + '<span class="item-time">' + timeAgo(s.lastActive) + '</span></div></div>'
       + '</a>';
@@ -1809,6 +1855,34 @@ async function openCurrentSessionGroupPicker() {
     onCreate: function (name) { return applyCurrentSessionOrg('create_group', { name: name }); },
     onUngroup: function () { return applyCurrentSessionOrg('ungroup'); },
   });
+}
+
+// Flags stay until removed; Home lists every flagged Session under Follow up.
+async function openCurrentSessionFlag() {
+  var app = state.appState;
+  if (!app.project || !app.session || app.session === '__new__') return;
+  var sessionId = app.session;
+  if (!peekSessionOrg(app.device, app.project.hash)) {
+    await fetchSessionOrg(app.device, app.project.hash).catch(function () {});
+    if (state.appState.session !== sessionId) return;
+  }
+  var flag = currentSessionFlag();
+  openFlagEditor({
+    flagged: !!flag,
+    note: flag ? flag.note : '',
+    onSave: function (note) { return applyCurrentSessionOrg('flag', { note: note }); },
+    onRemove: function () { return applyCurrentSessionOrg('unflag'); },
+  });
+}
+
+// Home Follow up ✓.
+async function unflagSession(device, projectHash, sessionId) {
+  try {
+    await updateSessionOrg(device, projectHash, 'unflag', { sessionIds: [sessionId] });
+  } catch (e) {
+    showToast('Could not remove the flag: ' + e.message);
+    throw e;
+  }
 }
 
 // An archive mark lapses while the Session is active, so a running Session is not archived.
@@ -2206,6 +2280,7 @@ async function loadSessions(device, projectHash, projectName) {
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
+  window.deactivateSessionSearch?.();
   resetSessionThreads();
   rememberActiveListScroll();
   document.body.classList.add('browse-view');
@@ -2502,6 +2577,7 @@ function toggleNewSessionRuntime() {
 }
 
 async function startNewSession(projectHash) {
+  window.deactivateSessionSearch?.();
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
@@ -2584,6 +2660,7 @@ async function startNewSession(projectHash) {
 
 // ---- Messages ----
 async function loadMessages(sessionId, preview, options) {
+  window.deactivateSessionSearch?.({ rootSessionId: (options && options.rootSessionId) || sessionId });
   window.deactivateProjectTerminal?.();
   window.deactivateProjectFiles?.();
   window.deactivateGitStatus?.();
@@ -2992,7 +3069,7 @@ document.addEventListener('click', function (e) {
 // Function bridges for inline HTML handlers + legacy IIFE consumers.
 // All shared state lives in state.js, not on window.
 Object.assign(window, {
-  osName, timeAgo, formatSize, esc,
+  osName, timeAgo, formatSize, esc, statusLabel, statusClass, displayDeviceName,
   showStats, navHref, updateBreadcrumb, toggleBreadcrumbExpand,
   openSessionRename, applySessionTitle,
   openPreviewPortPrompt,
@@ -3003,7 +3080,7 @@ Object.assign(window, {
   browseNewProjectPath, newProjectParentDirectory, onNewProjectPathInput,
   exitSelectMode, toggleSelected, openDeleteModal, closeDeleteModal, submitDelete, onDeleteFilesToggle,
   toggleOrgSection, openOrgGroupMenu, openSessionGroupPicker, archiveSelectedSessions,
-  openCurrentSessionGroupPicker, archiveCurrentSession,
+  openCurrentSessionGroupPicker, openCurrentSessionFlag, unflagSession, archiveCurrentSession,
   goToAdjacentSession, openNewSessionGroupPicker, applyNewSessionGroup, sessionSeenLocally,
   startNewSession, onNewAsAgentToggle, toggleNewSessionRuntime, loadMessages, toggleActiveSessions,
   refreshSessionThreads, openAgentThreadsModal, closeAgentThreadsModal, switchAgentThread,

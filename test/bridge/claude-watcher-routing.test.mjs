@@ -85,6 +85,60 @@ test('watcher queue exposes delayed content and repairs header-only changes', (t
   assert.equal(result.status, 0, `${result.error || ''}\n${result.stdout}\n${result.stderr}`);
 });
 
+test('watcher drops Claude compact summaries but keeps the prompt after them', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-watcher-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const result = spawnSync(process.execPath, ['--input-type=module'], {
+    cwd: fileURLToPath(new URL('../../', import.meta.url)),
+    env: { ...process.env, HOME: home, USERPROFILE: home },
+    encoding: 'utf8',
+    timeout: 30_000,
+    input: `
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import path from 'node:path';
+      import { createServer } from 'node:http';
+      import { CLAUDE_PROJECTS } from './bridge/config.mjs';
+      import { initHttp } from './bridge/http.mjs';
+      import { createClaudeFileQueue } from './bridge/watcher.mjs';
+      import { knownProjects } from './bridge/sync.mjs';
+      const bodies = [];
+      const server = createServer(async (request, response) => {
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        bodies.push(body);
+        response.end('{}');
+      });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const config = { server: 'http://127.0.0.1:' + server.address().port, apiKey: 'test', deviceName: 'test' };
+        initHttp(config);
+        const id = '12345678-1234-4123-8123-123456789013';
+        const filename = path.join('-compact', id + '.jsonl');
+        const file = path.join(CLAUDE_PROJECTS, filename);
+        knownProjects.add('-compact');
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const rows = [
+          { type: 'user', uuid: 'first', timestamp: '2026-12-19T01:00:00.000Z', message: { content: 'first ask' } },
+          { type: 'user', uuid: 'summary', parentUuid: 'first', isCompactSummary: true, timestamp: '2026-12-19T01:10:00.000Z',
+            message: { content: 'This session is being continued from a previous conversation that ran out of context. Summary: ...' } },
+          { type: 'user', uuid: 'next', parentUuid: 'summary', timestamp: '2026-12-19T01:11:00.000Z', message: { content: 'next ask' } },
+        ];
+        fs.writeFileSync(file, rows.map(row => JSON.stringify(row)).join('\\n') + '\\n');
+        await createClaudeFileQueue(config)(filename, id);
+        const sent = bodies.join('\\n');
+        assert.match(sent, /first ask/);
+        assert.match(sent, /next ask/);
+        assert.doesNotMatch(sent, /ran out of context/);
+      } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
+    `,
+  });
+  assert.equal(result.status, 0, `${result.error || ''}\n${result.stdout}\n${result.stderr}`);
+});
+
 test('parent file updates share one queue while child delivery stays independent', async () => {
   let release;
   const blocked = new Promise(resolve => { release = resolve; });

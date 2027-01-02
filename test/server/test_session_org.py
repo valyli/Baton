@@ -372,3 +372,82 @@ def test_deleting_device_removes_its_org_items(table, monkeypatch):
     raw = SimpleNamespace(headers={"x-api-key": "k"})
     asyncio.run(bridge_sync.delete_device(bridge_sync.DeleteDeviceRequest(deviceName="Mac"), raw))
     assert not any(sk.startswith("ORG#") for _, sk in table.items)
+
+
+def test_flag_keeps_its_time_updates_the_note_and_unflag_clears_both():
+    org, _ = session_org.apply_op({"groups": [], "marks": {}}, "flag", ["s1", "s2"], note="  Check the\nlogs ", now_ms=100)
+    assert org["marks"] == {"s1": {"f": 100, "n": "Check the logs"}, "s2": {"f": 100, "n": "Check the logs"}}
+    org, _ = session_org.apply_op(org, "flag", ["s1"], note="", now_ms=200)
+    assert org["marks"]["s1"] == {"f": 100}
+    org, _ = session_org.apply_op(org, "unflag", ["s1", "gone"], now_ms=300)
+    assert "s1" not in org["marks"] and "gone" not in org["marks"]
+    assert org["marks"]["s2"]["f"] == 100
+
+
+@pytest.mark.parametrize("note", ["x" * (session_org.MAX_FLAG_NOTE + 1), "bell\x07"])
+def test_flag_rejects_bad_notes(note):
+    with pytest.raises(HTTPException) as error:
+        session_org.apply_op({"groups": [], "marks": {}}, "flag", ["s1"], note=note)
+    assert error.value.status_code == 400
+
+
+def test_flag_survives_the_expiry_of_seen_and_unarchive_marks():
+    now = 1_000 * session_org.DAY_MS
+    old = now - 30 * session_org.DAY_MS
+    org = {"groups": [], "marks": {"s1": {"f": old, "u": old, "r": old}}}
+    org, _ = session_org.apply_op(org, "seen", ["s2"], now_ms=now)
+    assert org["marks"]["s1"] == {"f": old, "u": old}
+
+
+def test_flagged_sessions_are_pinned_and_listed_newest_flag_first(table):
+    post("flag", sessionIds=["s2"], note="Reply to review")
+    loaded = asyncio.run(session_org.get_session_org(None, device="Mac", project="p1"))
+    assert [s["sessionId"] for s in loaded["pinnedSessions"]] == ["s2"]
+    assert loaded["marks"]["s2"]["n"] == "Reply to review"
+    asyncio.run(session_org.post_session_org(
+        session_org.SessionOrgRequest(device="Mac", project="p2", op="flag", sessionIds=["x1"]), None))
+    post("flag", sessionIds=["gone", "child"])
+    marks = session_org.session_marks(table, "acct")
+    marks[("Mac", "p2", "x1")]["f"] += 5
+    calls = []
+    batch_get = table.meta.client.batch_get_item
+    table.meta.client.batch_get_item = lambda RequestItems: calls.append(RequestItems) or batch_get(RequestItems)
+    rows = session_org.flagged_rows(table, "acct", marks, "sessionId", None)
+    assert [(row["sessionId"], mark.get("n")) for row, mark in rows] == [("x1", None), ("s2", "Reply to review")]
+    assert len(calls) == 1, "one read for every project"
+
+
+def test_home_lists_the_newest_fifty_that_still_exist(table, monkeypatch):
+    monkeypatch.setattr(session_org, "MAX_HOME_FLAGS", 2)
+    marks = {("Mac", "p1", "gone"): {"f": 30}, ("Mac", "p1", "s3"): {"f": 20}, ("Mac", "p1", "s1"): {"f": 10},
+             ("Mac", "p1", "s2"): {"f": 5}, ("Mac", "p1", "s4"): {}}
+    rows = session_org.flagged_rows(table, "acct", marks, "sessionId", None)
+    assert [row["sessionId"] for row, _ in rows] == ["s3", "s1"]
+
+
+def test_flag_count_per_project_is_capped(monkeypatch):
+    monkeypatch.setattr(session_org, "MAX_PROJECT_FLAGS", 2)
+    org, _ = session_org.apply_op({"groups": [], "marks": {}}, "flag", ["s1", "s2"], now_ms=1)
+    org, _ = session_org.apply_op(org, "flag", ["s1"], note="edit", now_ms=2)
+    with pytest.raises(HTTPException) as error:
+        session_org.apply_op(org, "flag", ["s3"], now_ms=3)
+    assert error.value.detail == "Too many flagged sessions"
+    org, _ = session_org.apply_op(org, "unflag", ["s1"], now_ms=4)
+    org, _ = session_org.apply_op(org, "flag", ["s3"], now_ms=5)
+    assert sorted(sid for sid, m in org["marks"].items() if m.get("f")) == ["s2", "s3"]
+
+
+def test_home_flagged_sessions_never_fail_and_drop_stale_running(table, monkeypatch):
+    now = session_org._now_ms()
+    marks = {("Mac", "p1", "s1"): {"f": now, "n": "Note"}, ("Mac", "p1", "s2"): {"f": now - 1}}
+    table.items[("acct", "SESS#Mac#p1#s1")].update(status="running", activeStatus="running", backgroundTasks=2)
+    to_session = lambda row, include_status: {"sessionId": row["sessionId"], "status": row.get("activeStatus", "completed"),
+                                              **({"backgroundTasks": 2} if row.get("backgroundTasks") else {})}
+    rows = bridge_read._flagged_home_sessions(table, "acct", marks, {"Mac"}, to_session)
+    assert rows == [{"sessionId": "s1", "status": "running", "backgroundTasks": 2, "flaggedAt": now, "flagNote": "Note"},
+                    {"sessionId": "s2", "status": "completed", "flaggedAt": now - 1}]
+    offline = bridge_read._flagged_home_sessions(table, "acct", marks, set(), to_session)
+    assert offline[0]["status"] == "completed" and "backgroundTasks" not in offline[0]
+    monkeypatch.setattr(session_org, "flagged_rows", lambda *args: 1 / 0)
+    assert bridge_read._flagged_home_sessions(table, "acct", marks, {"Mac"}, to_session) == []
+    assert bridge_read._flagged_home_sessions(table, "acct", {}, {"Mac"}, to_session) == []

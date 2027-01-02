@@ -1,7 +1,7 @@
 var DEFAULT_TIMEOUT = 20000;
 var pendingRequests = new Map();
 
-function requestUuid() {
+export function requestUuid() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
   var bytes = new Uint8Array(16);
   if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);

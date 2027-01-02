@@ -20,6 +20,7 @@ import { closeTerminalsForUpdate, initWs, shutdownInteractions, setUpdateChecker
 import { loadSynced, saveSynced } from './extract.mjs';
 import { BRIDGE_VERSION } from './version.mjs';
 import { backfillSessionTitles, startSessionTitles } from './session-titles.mjs';
+import { warmSessionSearch } from './session-search.mjs';
 import {
   cleanupStagedBridge,
   cleanupUpdateWorkspace,
@@ -166,3 +167,5 @@ setTimeout(() => {
   const count = backfillSessionTitles(initialSync?.sessions || []);
   if (count) console.log(`[titles] ${count} untitled sessions from the last 30 days queued`);
 }, 60_000).unref();
+// Search index for sessions said before this version; after startup work, off the main thread.
+setTimeout(warmSessionSearch, 90_000).unref();

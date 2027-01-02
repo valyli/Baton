@@ -21,6 +21,7 @@ export const state = {
   threadRequestVersion: 0,
   projectFilesOpen: false,
   gitStatusOpen: false,
+  sessionSearchOpen: false,
 
   // ---- Batch-delete selection (app.js) ----
   selectMode: false,

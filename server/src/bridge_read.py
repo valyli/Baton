@@ -383,6 +383,30 @@ def _org_marks(sessions_table, account_id):
         return marks, None
 
 
+def _flagged_home_sessions(sessions_table, account_id, org_marks, online_devices, to_session):
+    """Sessions flagged for follow-up, across projects; must not fail the home page."""
+    if not org_marks:
+        return []
+    try:
+        rows = session_org.flagged_rows(sessions_table, account_id, org_marks,
+                                        ACTIVE_HOME_PROJECTION, ACTIVE_HOME_ATTRIBUTE_NAMES)
+    except Exception as error:
+        print(f"[active-sessions] flagged sessions unavailable: {error}")
+        return []
+    result = []
+    for row, mark in rows:
+        entry = to_session(row, True)
+        if entry.get("status") in ("running", "needs_input") and not _active_session_visible(row, online_devices):
+            entry["status"] = "completed"
+            entry.pop("backgroundTasks", None)
+            entry.pop("agentDetail", None)
+        entry["flaggedAt"] = mark["f"]
+        if mark.get("n"):
+            entry["flagNote"] = mark["n"]
+        result.append(entry)
+    return result
+
+
 @read_router.get("/active-sessions")
 async def get_active_sessions(request: Request, allProjects: bool = False):
     """Return active sessions, 20 completed sessions, and recent project groups.
@@ -455,9 +479,14 @@ async def get_active_sessions(request: Request, allProjects: bool = False):
     if unread_since:
         session_org.mark_unread(recent_sessions, org_marks, unread_since)
         session_org.mark_unread(completed_sessions, org_marks, unread_since)
+    flagged_sessions = await loop.run_in_executor(None, lambda: _flagged_home_sessions(
+        sessions_table, account_id, org_marks, online_devices, _to_session))
+    if unread_since:
+        session_org.mark_unread(flagged_sessions, org_marks, unread_since)
     projects = _recent_projects(sessions, completed_sessions)
     return {
         "sessions": sessions,
+        "flaggedSessions": flagged_sessions,
         "recentSessions": recent_sessions,
         "recentProjects": projects[:RECENT_PROJECT_EXPANDED_LIMIT if allProjects else RECENT_PROJECT_LIMIT],
         "hasMoreProjects": not allProjects and len(projects) > RECENT_PROJECT_LIMIT,
@@ -658,6 +687,45 @@ async def get_sessions(
     if limit is not None:
         result.update({"hasMore": next_cursor is not None, "nextCursor": next_cursor})
     return result
+
+
+SESSION_LOOKUP_LIMIT = 100
+SESSION_LOOKUP_ATTRIBUTE_NAMES = {
+    **LEGACY_SESSION_LIST_ATTRIBUTE_NAMES,
+    "#device": "deviceName",
+    "#project": "projectHash",
+}
+
+
+@read_router.post("/session-lookup")
+async def post_session_lookup(request: Request):
+    """Current list rows for sessions named by device, project and id (search results)."""
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid JSON")
+    refs = body.get("sessions") if isinstance(body, dict) else None
+    if not isinstance(refs, list) or len(refs) > SESSION_LOOKUP_LIMIT:
+        raise HTTPException(status_code=400, detail="Invalid sessions")
+    keys = []
+    for ref in refs:
+        fields = [ref.get(name) if isinstance(ref, dict) else None for name in ("device", "project", "sessionId")]
+        if not all(isinstance(value, str) and value and "#" not in value and len(value) <= 512 for value in fields):
+            raise HTTPException(status_code=400, detail="Invalid session reference")
+        keys.append("SESS#" + "#".join(fields))
+    sessions_table, _ = _tables()
+    account_id = _account_id(request)
+    loop = asyncio.get_running_loop()
+    rows = await loop.run_in_executor(None, lambda: session_org._rows_by_sk(
+        sessions_table, account_id, list(dict.fromkeys(keys)), ", ".join(SESSION_LOOKUP_ATTRIBUTE_NAMES),
+        SESSION_LOOKUP_ATTRIBUTE_NAMES, "session-lookup"))
+    sessions = []
+    for row in rows:
+        entry = session_list_entry(row, detached=False)
+        entry["deviceName"] = row.get("deviceName", "")
+        entry["projectHash"] = row.get("projectHash", "")
+        sessions.append(entry)
+    return {"sessions": sessions}
 
 
 @read_router.get("/session-threads")

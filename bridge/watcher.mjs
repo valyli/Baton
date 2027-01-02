@@ -329,6 +329,8 @@ async function readAndSend(config, filename, sessionId, enqueue) {
 
     raw = normalizeClaudeQueuedInput(raw);
     if (!VALID_TYPES.has(raw.type)) continue;
+    // Compact summaries are context for the model, not a user turn (initial sync skips them too).
+    if (raw.isCompactSummary && raw.type === 'user') continue;
     // Skip isMeta user messages (VS Code replay duplicates), but keep their assistant replies
     if (raw.isMeta && raw.type === 'user') {
       if (!isClaudeLocalCommandCaveat(raw)) _metaUuids.add(raw.uuid);

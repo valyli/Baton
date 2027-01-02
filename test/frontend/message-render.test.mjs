@@ -64,3 +64,21 @@ test('Codex subagent notifications stay hidden from the user timeline', () => {
   assert.equal(window.isSubagentNotificationMsg(message), true);
   assert.equal(window.renderUserBubble(message), '');
 });
+
+test('user-role text the user did not type is recognised by its opening', () => {
+  for (const text of [
+    'This session is being continued from a previous conversation that ran out of context. The summary below…',
+    '[SYSTEM NOTIFICATION - NOT USER INPUT] This is an automated background-task event',
+    '[handback-send-enforce] Your report has not been delivered.',
+    'The coordinator sent a message while you were working: REQ-0253 …',
+    '<cross-session-message from="uds:/run/user/1000/cc-socks/1.sock" from-name="peer">hi</cross-session-message>',
+    '  Base directory for this skill: /tmp/claude-1000/bundled-skills/a2',
+  ]) assert.equal(window.isInjectedUserText(text), true, text);
+  for (const text of ['验收通过', '现在什么情况？', 'Read TASK.md in the current directory', 'why did the session run out of context?']) {
+    assert.equal(window.isInjectedUserText(text), false, text);
+  }
+  assert.equal(window.isClaudeCompactSummaryMsg({
+    type: 'user', content: [{ type: 'text', text: 'This session is being continued from a previous conversation that ran out of context. …' }],
+  }), true);
+  assert.equal(window.isClaudeCompactSummaryMsg({ type: 'user', content: '继续' }), false);
+});
